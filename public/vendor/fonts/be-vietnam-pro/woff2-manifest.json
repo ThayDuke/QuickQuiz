@@ -1,0 +1,29 @@
+{
+  "family": "Be Vietnam Pro",
+  "source": "Google Fonts static TTF assets already vendored by DEC",
+  "conversion": {
+    "fonttools": "4.59.1",
+    "brotli": "1.1.0",
+    "subset": false,
+    "hinting_removed": false,
+    "deterministic_double_build": true
+  },
+  "weights": {
+    "400": {
+      "source_file": "be-vietnam-pro-400.ttf",
+      "source_bytes": 120228,
+      "source_sha256": "4ad53eac036092be79a34b5fa0aa32d0ebb3c7e5df4bc058764f5614fbf148a0",
+      "output_file": "be-vietnam-pro-400.woff2",
+      "output_bytes": 35720,
+      "output_sha256": "d39766c4c940cddb3e67270f063a2d6ea932387749768c24e93e7716601f1d0c"
+    },
+    "800": {
+      "source_file": "be-vietnam-pro-800.ttf",
+      "source_bytes": 126024,
+      "source_sha256": "116124d76142998ec6b49b76b0024314d5f0ef910e8898fa75a5dc38f6f03c6a",
+      "output_file": "be-vietnam-pro-800.woff2",
+      "output_bytes": 38528,
+      "output_sha256": "c58b93badd39dfbb98065061d68e7a63b8ccf2e742c08540774321619422b9ad"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "quickquiz",
+  "version": "1.0.0",
+  "description": "QuickQuiz (QQ) - Biến dữ liệu thô thành bài trắc nghiệm chuẩn DEC trên Cloudflare",
+  "main": "public/index.html",
+  "scripts": {
+    "dev": "wrangler pages dev public",
+    "deploy": "wrangler pages deploy public"
+  },
+  "keywords": ["quiz", "dec", "cloudflare-pages", "education"],
+  "author": "Thầy Đức DEC",
+  "license": "MIT",
+  "devDependencies": {
+    "wrangler": "^3.80.0"
+  }
+}

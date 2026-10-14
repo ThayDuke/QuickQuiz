@@ -1,0 +1,11 @@
+name = "quickquiz"
+compatibility_date = "2024-09-23"
+pages_build_output_dir = "public"
+
+# Cấu hình KV Namespace lưu trữ bài thi
+# Chạy lệnh: npx wrangler kv:namespace create QUIZ_KV
+# Sau đó dán ID vào trường id bên dưới:
+[[kv_namespaces]]
+binding = "QUIZ_KV"
+id = "your-kv-namespace-id"
+preview_id = "your-kv-preview-id"

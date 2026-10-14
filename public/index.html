@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuickQuiz (QQ) - Biến dữ liệu thô thành bài trắc nghiệm DEC</title>
+  
+  <link rel="stylesheet" href="/vendor/dec-offline-fonts.css">
+  <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+
+  <div class="container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon"><i class="fa-solid fa-bolt"></i></div>
+        <div>
+          <h1 class="brand-title">Quick<span>Quiz</span></h1>
+          <p style="font-size: 0.75rem; color: var(--text-muted);">DEC Quiz Engine for Cloudflare</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnSettings" class="btn btn-icon" title="Cài đặt API Key"><i class="fa-solid fa-gear"></i></button>
+        <button id="btnThemeToggle" class="btn btn-icon" title="Chuyển chế độ Sáng/Tối"><i class="fa-solid fa-moon"></i></button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main>
+      <!-- Panel 1: Data Input -->
+      <section class="glass-panel">
+        <label class="input-label">Tiêu đề bài trắc nghiệm</label>
+        <div class="input-row">
+          <input type="text" id="quizTitle" class="text-input" placeholder="Ví dụ: Đại từ chỉ định (Demonstratives) - Level A2" value="Bài trắc nghiệm - DEC">
+        </div>
+
+        <!-- Drag & Drop Zone -->
+        <div id="dropzone" class="dropzone">
+          <i class="fa-solid fa-cloud-arrow-up dropzone-icon"></i>
+          <h3 class="dropzone-title">Kéo & thả file Word, Excel hoặc Ảnh vào đây</h3>
+          <p class="dropzone-desc">Hoặc bấm vào ô để chọn file từ máy tính</p>
+          <div class="badge-row">
+            <span class="badge"><i class="fa-solid fa-file-word"></i> .docx</span>
+            <span class="badge"><i class="fa-solid fa-file-excel"></i> .xlsx, .xls</span>
+            <span class="badge"><i class="fa-solid fa-file-image"></i> .png, .jpg</span>
+            <span class="badge"><i class="fa-solid fa-file-lines"></i> .txt</span>
+          </div>
+          <input type="file" id="fileInput" hidden accept=".docx,.xlsx,.xls,.png,.jpg,.jpeg,.txt">
+        </div>
+
+        <!-- Raw Textarea -->
+        <div style="margin-top: 1.5rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+            <label class="input-label" style="margin: 0;">Hoặc dán nội dung văn bản thô / JSON câu hỏi</label>
+            <button id="btnClearText" class="btn btn-secondary" style="padding: 0.3rem 0.75rem; font-size: 0.75rem;">Xóa</button>
+          </div>
+          <textarea id="rawInput" class="raw-textarea" placeholder="Dán nội dung câu hỏi trắc nghiệm hoặc văn bản bất kỳ vào đây...
+Ví dụ:
+Câu 1: Số 1 trong tiếng Anh viết là gì?
+A. One
+B. Two
+C. Three
+D. Ten
+Đáp án: A
+Giải thích: One là số 1."></textarea>
+        </div>
+
+        <!-- Actions -->
+        <div class="action-bar">
+          <button id="btnScan" class="btn btn-primary"><i class="fa-solid fa-wand-magic-sparkles"></i> Quét & Bóc tách</button>
+          <button id="btnAiGenerate" class="btn btn-secondary"><i class="fa-solid fa-brain"></i> Dùng AI tạo 10 câu</button>
+        </div>
+      </section>
+
+      <!-- Panel 2: Preview & Export -->
+      <section id="previewPanel" class="glass-panel" style="display: none;">
+        <div class="preview-header">
+          <div>
+            <h2 style="font-size: 1.2rem; font-weight: 800;">Ngân hàng câu hỏi (<span id="questionCountBadge">0</span> câu)</h2>
+            <p style="font-size: 0.8rem; color: var(--text-muted);">Kiểm tra lại câu hỏi trước khi xuất bản hoặc tải về</p>
+          </div>
+          <div style="display: flex; gap: 0.5rem;">
+            <button id="btnDownloadHtml" class="btn btn-secondary"><i class="fa-solid fa-download"></i> Tải file HTML</button>
+            <button id="btnPublish" class="btn btn-primary"><i class="fa-solid fa-cloud"></i> Đăng lên Cloudflare</button>
+          </div>
+        </div>
+
+        <!-- List container -->
+        <div id="questionsContainer"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Fallback AI Confirmation -->
+  <div id="aiConfirmModal" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <div class="modal-title" style="color: var(--warning);"><i class="fa-solid fa-triangle-exclamation"></i> Cảnh báo dữ liệu thô</div>
+      <p class="modal-desc">
+        Hệ thống không phát hiện cấu trúc trắc nghiệm rõ ràng (Câu hỏi, Phương án A/B/C/D, Đáp án).
+        <br><br>
+        Bạn có muốn sử dụng <b>Google Gemini AI</b> để tự động trích xuất thông tin và tạo thành một bài trắc nghiệm chuẩn DEC 10 câu không?
+      </p>
+      <div class="modal-actions">
+        <button id="btnAiCancel" class="btn btn-secondary">Hủy bỏ</button>
+        <button id="btnAiAccept" class="btn btn-primary"><i class="fa-solid fa-robot"></i> Phê duyệt dùng AI</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Publish Result -->
+  <div id="publishModal" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <div class="modal-title" style="color: var(--success);"><i class="fa-solid fa-circle-check"></i> Đã xuất bản thành công!</div>
+      <p class="modal-desc">
+        Bài trắc nghiệm của bạn đã được host trực tiếp trên Cloudflare Edge:
+      </p>
+      <div style="margin-bottom: 1.25rem;">
+        <input type="text" id="publishedUrlInput" class="text-input" readonly style="width: 100%; font-weight: 600; color: var(--accent-blue);">
+      </div>
+      <div class="modal-actions">
+        <button id="btnCopyUrl" class="btn btn-secondary"><i class="fa-solid fa-copy"></i> Sao chép link</button>
+        <a id="btnOpenQuiz" href="#" target="_blank" class="btn btn-primary"><i class="fa-solid fa-arrow-up-right-from-square"></i> Mở bài làm ngay</a>
+        <button id="btnClosePublishModal" class="btn btn-secondary">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div id="settingsModal" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <div class="modal-title"><i class="fa-solid fa-gear"></i> Cài đặt QuickQuiz</div>
+      <div style="margin-bottom: 1.25rem;">
+        <label class="input-label">Gemini API Key cá nhân (tùy chọn)</label>
+        <input type="password" id="customApiKeyInput" class="text-input" style="width: 100%;" placeholder="Dán Gemini API Key của bạn vào đây...">
+        <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.4rem;">
+          Nếu để trống, hệ thống sẽ sử dụng Secret Key cấu hình sẵn trên Cloudflare. Key cá nhân chỉ lưu trong LocalStorage của bạn.
+        </p>
+      </div>
+      <div class="modal-actions">
+        <button id="btnSaveSettings" class="btn btn-primary">Lưu cài đặt</button>
+        <button id="btnCloseSettings" class="btn btn-secondary">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" style="display: none;"></div>
+
+  <!-- Vendor Scripts -->
+  <script src="/js/vendor/mammoth.browser.min.js"></script>
+  <script src="/js/vendor/xlsx.full.min.js"></script>
+
+  <!-- App Main Script (ES Module) -->
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
