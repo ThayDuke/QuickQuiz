@@ -22,18 +22,39 @@ export function resolveApiKey(customApiKey, env) {
   return { apiKey: envKey, isUsingCustomKey: false };
 }
 
-async function requestGeminiModel(model, apiKey, parts, temperature) {
+async function requestGeminiModel(model, apiKey, parts, temperature, env) {
+  const payload = JSON.stringify({
+    contents: [{ parts }],
+    generationConfig: {
+      temperature,
+      responseMimeType: 'application/json'
+    }
+  });
+
+  if (env?.GEMINI_RELAY && typeof env.GEMINI_RELAY.fetch === 'function') {
+    try {
+      const relayRes = await env.GEMINI_RELAY.fetch('https://gemini-relay.internal/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Gemini-Model': model,
+          'X-Gemini-Key': apiKey
+        },
+        body: payload
+      });
+      if (relayRes.headers.get('X-Gemini-Relay') === '1') {
+        return relayRes;
+      }
+    } catch {
+      // Fallback sang gọi trực tiếp khi chạy local dev không bật relay worker
+    }
+  }
+
   const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   return fetch(geminiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: {
-        temperature,
-        responseMimeType: 'application/json'
-      }
-    })
+    body: payload
   });
 }
 
@@ -47,11 +68,11 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
   }
 
   const primaryModel = String(env?.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-  let res = await requestGeminiModel(primaryModel, apiKey, parts, temperature);
+  let res = await requestGeminiModel(primaryModel, apiKey, parts, temperature, env);
 
   // Tự động fallback nếu model chính quá tải tạm thời (503) hoặc khóa khác thế hệ (404)
   if ((res.status === 404 || res.status === 503) && primaryModel !== FALLBACK_GEMINI_MODEL) {
-    res = await requestGeminiModel(FALLBACK_GEMINI_MODEL, apiKey, parts, temperature);
+    res = await requestGeminiModel(FALLBACK_GEMINI_MODEL, apiKey, parts, temperature, env);
   }
 
   if (!res.ok) {

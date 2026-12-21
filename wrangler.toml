@@ -7,5 +7,10 @@ pages_build_output_dir = "public"
 # Sau đó dán ID vào trường id bên dưới:
 [[kv_namespaces]]
 binding = "QUIZ_KV"
-id = "your-kv-namespace-id"
-preview_id = "your-kv-preview-id"
+id = "3df49e00a891494a9adea87df68e977e"
+preview_id = "03226eceff2044aeb8d01e617a5ba08a"
+
+# Định tuyến gọi Gemini API qua Durable Object neo vùng Bắc Mỹ (wnam) để tránh chặn vùng -HKG
+[[services]]
+binding = "GEMINI_RELAY"
+service = "quickquiz-gemini-relay"
