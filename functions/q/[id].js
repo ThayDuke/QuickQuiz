@@ -1,16 +1,35 @@
-export async function onRequestGet({ params, env }) {
-  const { id } = params;
-  if (!id) {
-    return new Response('Thiếu mã bài trắc nghiệm.', { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-  }
+import { escapeHtml, renderQuizTemplateHtml } from '../../public/js/generator/qtemp-builder.js';
 
-  if (!env.QUIZ_KV) {
-    return new Response('Hệ thống chưa kết nối KV namespace.', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-  }
+let workerCachedTemplate = null;
 
-  const html = await env.QUIZ_KV.get(id);
-  if (!html) {
-    const notFoundHtml = `<!DOCTYPE html>
+const QUIZ_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data:",
+  "font-src data:",
+  "connect-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'"
+].join('; ');
+
+const LEGACY_HTML_CSP = `${QUIZ_CSP}; sandbox allow-scripts`;
+
+async function getQTempFromAssets(request, env) {
+  if (workerCachedTemplate) return workerCachedTemplate;
+  const assetUrl = new URL('/templates/QTemp.html', request.url);
+  const res = env.ASSETS ? await env.ASSETS.fetch(assetUrl) : await fetch(assetUrl);
+  if (!res.ok) {
+    throw new Error('Không thể nạp template QTemp.html từ hệ thống.');
+  }
+  workerCachedTemplate = await res.text();
+  return workerCachedTemplate;
+}
+
+function buildNotFoundPage(rawId) {
+  const safeId = escapeHtml(String(rawId || '').slice(0, 64));
+  return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
@@ -29,20 +48,79 @@ export async function onRequestGet({ params, env }) {
 <body>
   <div class="card">
     <h1>404 - Không tìm thấy</h1>
-    <p>Bài trắc nghiệm với mã <code>${id}</code> không tồn tại hoặc đã được gỡ bỏ khỏi hệ thống.</p>
+    <p>Bài trắc nghiệm với mã <code>${safeId}</code> không tồn tại hoặc đã hết hạn lưu trữ.</p>
     <a href="/">← Quay lại QuickQuiz</a>
   </div>
 </body>
 </html>`;
-    return new Response(notFoundHtml, {
+}
+
+export async function onRequestGet({ request, params, env }) {
+  const id = String(params?.id || '').trim();
+  if (!id || !/^[a-z0-9_-]{3,32}$/i.test(id)) {
+    return new Response(buildNotFoundPage(id || 'không hợp lệ'), {
       status: 404,
-      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': QUIZ_CSP
+      }
     });
   }
 
-  return new Response(html, {
+  if (!env.QUIZ_KV) {
+    return new Response('Hệ thống chưa kết nối KV namespace.', {
+      status: 500,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+    });
+  }
+
+  const stored = await env.QUIZ_KV.get(id);
+  if (!stored) {
+    return new Response(buildNotFoundPage(id), {
+      status: 404,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': QUIZ_CSP
+      }
+    });
+  }
+
+  const trimmed = stored.trimStart();
+
+  // Định dạng v2 (JSON chuẩn an toàn)
+  if (trimmed.startsWith('{')) {
+    try {
+      const payload = JSON.parse(trimmed);
+      const template = await getQTempFromAssets(request, env);
+      const renderedHtml = renderQuizTemplateHtml(
+        template,
+        payload.title || 'DEC Quiz',
+        payload.questions || [],
+        { timeLimitMinutes: payload.timeLimitMinutes || 0 }
+      );
+
+      return new Response(renderedHtml, {
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': QUIZ_CSP,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'public, max-age=86400'
+        }
+      });
+    } catch (err) {
+      return new Response(`Lỗi dựng đề thi: ${err.message}`, {
+        status: 500,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+      });
+    }
+  }
+
+  // Tương thích ngược cho bản ghi HTML cũ (cô lập bằng sandbox allow-scripts để bảo vệ localStorage của origin)
+  return new Response(stored, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': LEGACY_HTML_CSP,
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'public, max-age=86400'
     }
   });

@@ -1,30 +1,75 @@
-import { parsePlainText, readFileAsText } from './parsers/text-parser.js';
+import { readFileAsText } from './parsers/text-parser.js';
 import { parseDocxFile } from './parsers/docx-parser.js';
 import { parseXlsxFile } from './parsers/xlsx-parser.js';
-import { scanQuestionsFromText, scanQuestionsFromExcelRows } from './scanner/rule-scanner.js';
-import { buildStandaloneQuizHtml } from './generator/qtemp-builder.js';
+import { prepareImageForOcr } from './parsers/image-ocr-parser.js';
+import {
+  scanQuestionsFromText,
+  scanQuestionsFromExcelSheets,
+  extractQuestionsBySchema,
+  isQuestionAnswered,
+  countMissingAnswers
+} from './scanner/rule-scanner.js';
+import { buildStandaloneQuizHtml, escapeHtml } from './generator/qtemp-builder.js';
 
+const STORAGE_KEY_API = 'qq_gemini_key';
+const STORAGE_KEY_DRAFT = 'qq_draft_v1';
+const QUESTION_MIN = 5;
+const QUESTION_MAX = 100;
+const TIME_MIN = 0; // 0 = không giới hạn thời gian
+const TIME_MAX = 180;
+const AI_BATCH_SIZE = 20;
+const MAX_DRAFT_RAW_CHARS = 180000;
+
+let fullBankQuestions = [];
 let currentQuestions = [];
+let currentBranch = 'normalized'; // 'normalized' | 'ai'
+let pendingQuotaRetry = null;
+let activeAbortController = null;
+let editingQuestionIndex = -1;
+let draftSaveTimer = null;
 
 // DOM Elements
-const dropzone = document.getElementById('dropzone');
+const quizTitle = document.getElementById('quizTitle');
+const importBankBtn = document.getElementById('importBankBtn');
 const fileInput = document.getElementById('fileInput');
 const rawInput = document.getElementById('rawInput');
-const quizTitle = document.getElementById('quizTitle');
+const btnClearText = document.getElementById('btnClearText');
+const clearAllBtn = document.getElementById('clearAllBtn');
+
+const questionCountInput = document.getElementById('questionCountInput');
+const timeLimitInput = document.getElementById('timeLimitInput');
+
 const btnScan = document.getElementById('btnScan');
 const btnAiGenerate = document.getElementById('btnAiGenerate');
-const btnClearText = document.getElementById('btnClearText');
-const previewPanel = document.getElementById('previewPanel');
-const questionsContainer = document.getElementById('questionsContainer');
-const questionCountBadge = document.getElementById('questionCountBadge');
-const btnDownloadHtml = document.getElementById('btnDownloadHtml');
-const btnPublish = document.getElementById('btnPublish');
-const toastEl = document.getElementById('toast');
+const btnCancelAi = document.getElementById('btnCancelAi');
+const statusEl = document.getElementById('status');
 
-// Modals
+const previewPanel = document.getElementById('previewPanel');
+const questionCountBadge = document.getElementById('questionCountBadge');
+const previewSubtitle = document.getElementById('previewSubtitle');
+const questionsContainer = document.getElementById('questionsContainer');
+const btnAiTopUp = document.getElementById('btnAiTopUp');
+const topUpTargetSpan = document.getElementById('topUpTargetSpan');
+const btnPlayNow = document.getElementById('btnPlayNow');
+const btnPublish = document.getElementById('btnPublish');
+const btnDownloadHtml = document.getElementById('btnDownloadHtml');
+
+// Modals & Overlays
 const aiConfirmModal = document.getElementById('aiConfirmModal');
+const aiConfirmCount = document.getElementById('aiConfirmCount');
 const btnAiAccept = document.getElementById('btnAiAccept');
 const btnAiCancel = document.getElementById('btnAiCancel');
+
+const quotaAlertModal = document.getElementById('quotaAlertModal');
+const quotaApiKeyInput = document.getElementById('quotaApiKeyInput');
+const btnQuotaSave = document.getElementById('btnQuotaSave');
+const btnQuotaCancel = document.getElementById('btnQuotaCancel');
+
+const settingsModal = document.getElementById('settingsModal');
+const btnSettings = document.getElementById('btnSettings');
+const btnCloseSettings = document.getElementById('btnCloseSettings');
+const btnSaveSettings = document.getElementById('btnSaveSettings');
+const customApiKeyInput = document.getElementById('customApiKeyInput');
 
 const publishModal = document.getElementById('publishModal');
 const publishedUrlInput = document.getElementById('publishedUrlInput');
@@ -32,105 +77,285 @@ const btnCopyUrl = document.getElementById('btnCopyUrl');
 const btnOpenQuiz = document.getElementById('btnOpenQuiz');
 const btnClosePublishModal = document.getElementById('btnClosePublishModal');
 
-const settingsModal = document.getElementById('settingsModal');
-const btnSettings = document.getElementById('btnSettings');
-const btnCloseSettings = document.getElementById('btnCloseSettings');
-const btnSaveSettings = document.getElementById('btnSaveSettings');
-const customApiKeyInput = document.getElementById('customApiKeyInput');
-const btnThemeToggle = document.getElementById('btnThemeToggle');
+const quizRunnerOverlay = document.getElementById('quizRunnerOverlay');
+const quizRunnerFrame = document.getElementById('quizRunnerFrame');
+const btnCloseRunner = document.getElementById('btnCloseRunner');
 
-// Init
 document.addEventListener('DOMContentLoaded', () => {
-  initTheme();
   initSettings();
+  initSteppers();
   initEventListeners();
+  restoreDraft();
 });
 
-function initTheme() {
-  const savedTheme = localStorage.getItem('qq_theme') || 'dark';
-  document.documentElement.setAttribute('data-theme', savedTheme);
-  updateThemeIcon(savedTheme);
-}
-
-function updateThemeIcon(theme) {
-  if (!btnThemeToggle) return;
-  btnThemeToggle.innerHTML = theme === 'light' 
-    ? '<i class="fa-solid fa-sun"></i>' 
-    : '<i class="fa-solid fa-moon"></i>';
-}
-
 function initSettings() {
-  const savedKey = localStorage.getItem('qq_gemini_key') || '';
+  const savedKey = localStorage.getItem(STORAGE_KEY_API) || '';
   if (customApiKeyInput) customApiKeyInput.value = savedKey;
 }
 
+function getCustomApiKey() {
+  return (localStorage.getItem(STORAGE_KEY_API) || '').trim();
+}
+
+function saveCustomApiKey(key) {
+  const clean = (key || '').trim();
+  if (clean) {
+    localStorage.setItem(STORAGE_KEY_API, clean);
+  } else {
+    localStorage.removeItem(STORAGE_KEY_API);
+  }
+  if (customApiKeyInput) customApiKeyInput.value = clean;
+}
+
+function clampQuestionCount(raw) {
+  const num = parseInt(String(raw ?? '').replace(/\D/g, ''), 10);
+  if (!Number.isFinite(num) || num < QUESTION_MIN) return QUESTION_MIN;
+  return Math.min(QUESTION_MAX, num);
+}
+
+function clampTimeLimit(raw) {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits === '') return 20;
+  const num = parseInt(digits, 10);
+  if (!Number.isFinite(num) || num <= TIME_MIN) return TIME_MIN;
+  return Math.min(TIME_MAX, num);
+}
+
+function getQuestionCount() {
+  return clampQuestionCount(questionCountInput?.value ?? 20);
+}
+
+function getTimeLimitMinutes() {
+  return clampTimeLimit(timeLimitInput?.value ?? 20);
+}
+
+function initSteppers() {
+  [questionCountInput, timeLimitInput].forEach((input) => {
+    if (!input) return;
+    input.addEventListener('input', () => {
+      input.value = input.value.replace(/\D/g, '').slice(0, 3);
+      scheduleDraftSave();
+    });
+    input.addEventListener('blur', () => {
+      const clamped = input === timeLimitInput
+        ? clampTimeLimit(input.value)
+        : clampQuestionCount(input.value);
+      input.value = String(clamped);
+      scheduleDraftSave();
+    });
+  });
+
+  document.querySelectorAll('.qq-step-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wrapper = btn.closest('.qq-stepper');
+      const targetId = wrapper?.dataset.target;
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const delta = Number(btn.dataset.step) || 0;
+      const current = parseInt(input.value, 10);
+      const isTime = input === timeLimitInput;
+      const min = isTime ? TIME_MIN : QUESTION_MIN;
+      const max = isTime ? TIME_MAX : QUESTION_MAX;
+      const base = Number.isFinite(current) ? current : 20;
+      const next = Math.min(max, Math.max(min, base + delta));
+      input.value = String(next);
+      scheduleDraftSave();
+    });
+  });
+}
+
+function scheduleDraftSave() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(saveDraftNow, 350);
+}
+
+function saveDraftNow() {
+  try {
+    const rawText = rawInput?.value || '';
+    const payload = {
+      v: 1,
+      title: quizTitle?.value || '',
+      questionCount: getQuestionCount(),
+      timeLimit: getTimeLimitMinutes(),
+      rawText: rawText.length <= MAX_DRAFT_RAW_CHARS ? rawText : '',
+      currentBranch,
+      currentQuestions
+    };
+    localStorage.setItem(STORAGE_KEY_DRAFT, JSON.stringify(payload));
+  } catch {
+    // Bỏ qua nếu bộ nhớ trình duyệt đầy
+  }
+}
+
+function clearDraftStorage() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_DRAFT);
+  } catch {
+    // Ignore
+  }
+}
+
+function restoreDraft() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_DRAFT);
+    if (!raw) return;
+    const draft = JSON.parse(raw);
+    if (!draft || draft.v !== 1) return;
+
+    if (draft.title && quizTitle) quizTitle.value = draft.title;
+    if (Number.isFinite(draft.questionCount) && questionCountInput) {
+      questionCountInput.value = String(clampQuestionCount(draft.questionCount));
+    }
+    if (Number.isFinite(draft.timeLimit) && timeLimitInput) {
+      timeLimitInput.value = String(clampTimeLimit(draft.timeLimit));
+    }
+    if (typeof draft.rawText === 'string' && draft.rawText && rawInput) {
+      rawInput.value = draft.rawText;
+    }
+
+    if (Array.isArray(draft.currentQuestions) && draft.currentQuestions.length > 0) {
+      currentBranch = draft.currentBranch === 'ai' ? 'ai' : 'normalized';
+      currentQuestions = draft.currentQuestions;
+      fullBankQuestions = [...draft.currentQuestions];
+      updatePreviewStatusHeader('Bản nháp đã lưu');
+      renderQuestionsPreview({ scroll: false });
+      setStatus(`Đã khôi phục bản nháp (${currentQuestions.length} câu hỏi).`, 'info');
+    }
+  } catch {
+    // Bỏ qua bản nháp lỗi
+  }
+}
+
 function initEventListeners() {
-  // Theme Toggle
-  btnThemeToggle.addEventListener('click', () => {
-    const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-    const next = cur === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('qq_theme', next);
-    updateThemeIcon(next);
-  });
+  quizTitle?.addEventListener('input', scheduleDraftSave);
+  rawInput?.addEventListener('input', scheduleDraftSave);
 
-  // Settings
-  btnSettings.addEventListener('click', () => settingsModal.hidden = false);
-  btnCloseSettings.addEventListener('click', () => settingsModal.hidden = true);
-  btnSaveSettings.addEventListener('click', () => {
-    localStorage.setItem('qq_gemini_key', customApiKeyInput.value.trim());
+  // Settings modal
+  btnSettings?.addEventListener('click', () => {
+    customApiKeyInput.value = getCustomApiKey();
+    settingsModal.hidden = false;
+  });
+  btnCloseSettings?.addEventListener('click', () => {
     settingsModal.hidden = true;
-    showToast('Đã lưu cài đặt API Key.');
+  });
+  btnSaveSettings?.addEventListener('click', () => {
+    saveCustomApiKey(customApiKeyInput.value);
+    settingsModal.hidden = true;
+    setStatus('Đã lưu Gemini API Key vào trình duyệt.', 'success');
   });
 
-  // Clear text
-  btnClearText.addEventListener('click', () => {
+  // Quota Alert modal
+  btnQuotaCancel?.addEventListener('click', () => {
+    quotaAlertModal.hidden = true;
+    pendingQuotaRetry = null;
+  });
+  btnQuotaSave?.addEventListener('click', async () => {
+    const newKey = (quotaApiKeyInput.value || '').trim();
+    if (!newKey) {
+      setStatus('Vui lòng nhập Gemini API Key trước khi tiếp tục.', 'error');
+      quotaApiKeyInput.focus();
+      return;
+    }
+    saveCustomApiKey(newKey);
+    quotaAlertModal.hidden = true;
+    setStatus('Đã lưu API Key cá nhân. Đang tiếp tục tác vụ...', 'info');
+    if (typeof pendingQuotaRetry === 'function') {
+      const retryFn = pendingQuotaRetry;
+      pendingQuotaRetry = null;
+      await retryFn();
+    }
+  });
+
+  // Cancel active AI task
+  btnCancelAi?.addEventListener('click', () => {
+    if (activeAbortController) {
+      activeAbortController.abort();
+    }
+  });
+
+  // Clear buttons
+  btnClearText?.addEventListener('click', () => {
     rawInput.value = '';
-    showToast('Đã xóa nội dung.');
+    scheduleDraftSave();
+    setStatus('Đã xóa nội dung ô nhập.', 'info');
+  });
+  clearAllBtn?.addEventListener('click', () => {
+    if (activeAbortController) activeAbortController.abort();
+    rawInput.value = '';
+    quizTitle.value = 'Bài trắc nghiệm - DEC';
+    fullBankQuestions = [];
+    currentQuestions = [];
+    editingQuestionIndex = -1;
+    previewPanel.hidden = true;
+    questionsContainer.innerHTML = '';
+    clearDraftStorage();
+    setStatus('Đã xóa toàn bộ dữ liệu và bản nháp.', 'info');
   });
 
-  // File Drag & Drop
-  dropzone.addEventListener('click', () => fileInput.click());
-  dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
-  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
-  dropzone.addEventListener('drop', (e) => {
+  // Import file & Drag-Drop on textarea
+  importBankBtn?.addEventListener('click', () => fileInput.click());
+  fileInput?.addEventListener('change', (e) => {
+    if (e.target.files?.length) {
+      handleFile(e.target.files[0]);
+      fileInput.value = '';
+    }
+  });
+
+  rawInput?.addEventListener('dragover', (e) => {
     e.preventDefault();
-    dropzone.classList.remove('dragover');
+    rawInput.classList.add('dragover');
+  });
+  rawInput?.addEventListener('dragleave', () => rawInput.classList.remove('dragover'));
+  rawInput?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    rawInput.classList.remove('dragover');
     if (e.dataTransfer.files?.length) {
       handleFile(e.dataTransfer.files[0]);
     }
   });
-  fileInput.addEventListener('change', (e) => {
-    if (e.target.files?.length) {
-      handleFile(e.target.files[0]);
-    }
-  });
 
-  // Scan & AI triggers
-  btnScan.addEventListener('click', handleScan);
-  btnAiGenerate.addEventListener('click', () => requestAiGeneration(false));
-  btnAiAccept.addEventListener('click', () => {
+  // Branch triggers
+  btnScan?.addEventListener('click', handleScan);
+  btnAiGenerate?.addEventListener('click', () => generateQuestionsWithAi(getQuestionCount(), false));
+  btnAiTopUp?.addEventListener('click', handleAiTopUp);
+
+  btnAiAccept?.addEventListener('click', () => {
     aiConfirmModal.hidden = true;
-    requestAiGeneration(true);
+    generateQuestionsWithAi(getQuestionCount(), false);
   });
-  btnAiCancel.addEventListener('click', () => aiConfirmModal.hidden = true);
+  btnAiCancel?.addEventListener('click', () => {
+    aiConfirmModal.hidden = true;
+  });
 
-  // Download & Publish
-  btnDownloadHtml.addEventListener('click', handleDownloadHtml);
-  btnPublish.addEventListener('click', handlePublish);
-  btnClosePublishModal.addEventListener('click', () => publishModal.hidden = true);
-  btnCopyUrl.addEventListener('click', () => {
+  // Event delegation for Inline Quick-Edit on Preview List
+  questionsContainer?.addEventListener('click', handlePreviewContainerClick);
+
+  // Quiz actions
+  btnPlayNow?.addEventListener('click', handlePlayNow);
+  btnCloseRunner?.addEventListener('click', () => {
+    quizRunnerOverlay.hidden = true;
+    quizRunnerFrame.srcdoc = '';
+  });
+  btnDownloadHtml?.addEventListener('click', handleDownloadHtml);
+  btnPublish?.addEventListener('click', handlePublish);
+  btnClosePublishModal?.addEventListener('click', () => {
+    publishModal.hidden = true;
+  });
+  btnCopyUrl?.addEventListener('click', async () => {
     publishedUrlInput.select();
-    navigator.clipboard.writeText(publishedUrlInput.value);
-    showToast('Đã sao chép link vào clipboard!');
+    try {
+      await navigator.clipboard.writeText(publishedUrlInput.value);
+      setStatus('Đã sao chép link bài thi vào clipboard!', 'success');
+    } catch {
+      setStatus('Không thể tự động sao chép, hãy bấm Ctrl+C.', 'warning');
+    }
   });
 }
 
 async function handleFile(file) {
-  showToast(`Đang đọc file ${file.name}...`);
+  setStatus(`Đang đọc file ${file.name}...`, 'info');
   const name = file.name.toLowerCase();
-  
-  // Cập nhật tên đề thi từ tên file nếu chưa đổi
+
   const baseName = file.name.replace(/\.[^/.]+$/, '');
   if (!quizTitle.value || quizTitle.value === 'Bài trắc nghiệm - DEC') {
     quizTitle.value = baseName;
@@ -138,176 +363,588 @@ async function handleFile(file) {
 
   try {
     if (name.endsWith('.docx')) {
-      const text = await parseDocxFile(file);
+      setBusyState(true);
+      const text = await parseDocxFile(file).finally(() => setBusyState(false));
       rawInput.value = text;
-      showToast('Đã bóc tách văn bản từ Word!');
+      setStatus('Đã bóc tách văn bản từ Word. Đang phân tích...', 'info');
       handleScan();
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
-      const { rows, text } = await parseXlsxFile(file);
-      rawInput.value = text;
-      const res = scanQuestionsFromExcelRows(rows);
-      if (res.hasStructure) {
-        setQuestions(res.questions);
-        showToast(`Đã nhận diện ${res.questions.length} câu hỏi từ Excel!`);
+      setBusyState(true);
+      const { rows, text, sheets } = await parseXlsxFile(file).finally(() => setBusyState(false));
+      const sheetList = sheets && sheets.length ? sheets : [{ name: 'Sheet1', rows }];
+      const res = scanQuestionsFromExcelSheets(sheetList);
+      rawInput.value = res.rows
+        ? res.rows.map((r) => r.join('\t')).join('\n')
+        : text;
+
+      if (res.hasStructure && res.questions.length > 0) {
+        const label = res.skippedCount > 0
+          ? `Excel (bỏ qua ${res.skippedCount} dòng thiếu/sai đáp án)`
+          : 'Excel';
+        applyNormalizedBank(res.questions, label);
+        if (res.skippedCount > 0) {
+          setStatus(`Đã nhận diện ${res.questions.length} câu hợp lệ (bỏ qua ${res.skippedCount} dòng thiếu hoặc sai đáp án).`, 'warning');
+        }
+      } else if (res.needsLlmMapping) {
+        await handleExcelLlmMapping(res);
       } else {
         handleScan();
       }
-    } else if (name.endsWith('.txt')) {
+    } else if (name.endsWith('.txt') || name.endsWith('.json') || name.endsWith('.jsonl')) {
       const text = await readFileAsText(file);
       rawInput.value = text;
       handleScan();
-    } else if (name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg')) {
+    } else if (name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.webp')) {
       await handleImageOcr(file);
     } else {
-      showToast('Định dạng file không được hỗ trợ.', 'error');
+      setStatus('Định dạng file không được hỗ trợ.', 'error');
     }
   } catch (err) {
-    showToast(err.message || 'Lỗi khi xử lý file.', 'error');
+    setStatus(err.message || 'Lỗi khi xử lý file.', 'error');
   }
 }
 
-async function handleImageOcr(file) {
-  showToast('Đang gửi ảnh lên Gemini Vision để OCR...', 'info');
-  const reader = new FileReader();
-  reader.readAsDataURL(file);
-  reader.onload = async () => {
-    const base64Data = reader.result;
-    const customKey = localStorage.getItem('qq_gemini_key') || '';
+async function handleExcelLlmMapping(excelScanResult) {
+  const runMapping = async () => {
+    const controller = beginAbortableTask();
+    setStatus('Bảng Excel chưa rõ tiêu đề cột. Đang dùng AI nhận diện cấu trúc cột...', 'info');
+    try {
+      const response = await fetch('/api/map-schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          sampleRows: excelScanResult.sampleRows,
+          sheetName: excelScanResult.sheetName || '',
+          customApiKey: getCustomApiKey()
+        })
+      });
 
+      const data = await response.json().catch(() => ({}));
+      if (handleQuotaErrorIfNeeded(response.status, data, runMapping)) {
+        return;
+      }
+
+      if (!response.ok || data.error) {
+        setStatus(data.error || 'Không thể dùng AI nhận diện cột Excel. Chuyển sang quét văn bản.', 'warning');
+        handleScan();
+        return;
+      }
+
+      const schema = data.schema;
+      if (schema && schema.isQuestionTable) {
+        const mapped = extractQuestionsBySchema(excelScanResult.rows, schema);
+        if (mapped.hasStructure && mapped.questions.length > 0) {
+          const label = mapped.skippedCount > 0
+            ? `Excel AI-Map (bỏ qua ${mapped.skippedCount} dòng thiếu/sai đáp án)`
+            : 'Excel AI-Map';
+          applyNormalizedBank(mapped.questions, label);
+          if (mapped.skippedCount > 0) {
+            setStatus(`AI đã ánh xạ cột: ${mapped.questions.length} câu hợp lệ (bỏ qua ${mapped.skippedCount} dòng lỗi).`, 'warning');
+          }
+          return;
+        }
+      }
+
+      handleScan();
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        setStatus('Đã hủy tác vụ nhận diện cột Excel.', 'warning');
+        return;
+      }
+      setStatus(err.message || 'Lỗi khi nhận diện cấu trúc bảng Excel.', 'warning');
+      handleScan();
+    } finally {
+      endAbortableTask(controller);
+    }
+  };
+
+  await runMapping();
+}
+
+async function handleImageOcr(file) {
+  setStatus('Đang nén tối ưu hình ảnh trên trình duyệt...', 'info');
+  const { dataUrl, mimeType } = await prepareImageForOcr(file);
+
+  const runOcr = async () => {
+    const controller = beginAbortableTask();
+    setStatus('Đang gửi ảnh đã tối ưu lên Gemini Vision để bóc tách câu hỏi...', 'info');
     try {
       const res = await fetch('/api/ocr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
-          imageBase64: base64Data,
-          mimeType: file.type || 'image/jpeg',
-          customApiKey: customKey
+          imageBase64: dataUrl,
+          mimeType,
+          customApiKey: getCustomApiKey()
         })
       });
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaErrorIfNeeded(res.status, data, runOcr)) return;
 
-      const data = await res.json();
       if (!res.ok || data.error) {
-        throw new Error(data.error || 'Lỗi xử lý OCR');
+        throw new Error(data.error || 'Lỗi xử lý OCR.');
       }
 
-      if (data.questions && data.questions.length > 0) {
-        setQuestions(data.questions);
+      if (Array.isArray(data.questions) && data.questions.length > 0) {
         rawInput.value = JSON.stringify(data.questions, null, 2);
-        showToast(`OCR thành công! Đã trích xuất ${data.questions.length} câu hỏi.`);
+        applyNormalizedBank(data.questions, 'Gemini Vision OCR');
       } else {
-        showToast('Không tìm thấy câu hỏi trong ảnh.', 'error');
+        setStatus('Không tìm thấy câu hỏi trắc nghiệm trong ảnh.', 'error');
       }
     } catch (err) {
-      showToast(err.message, 'error');
+      if (err.name === 'AbortError') {
+        setStatus('Đã dừng xử lý OCR hình ảnh.', 'warning');
+        return;
+      }
+      setStatus(err.message || 'Lỗi OCR.', 'error');
+    } finally {
+      endAbortableTask(controller);
     }
   };
+
+  await runOcr();
 }
 
 function handleScan() {
   const text = rawInput.value.trim();
   if (!text) {
-    showToast('Vui lòng nhập dữ liệu hoặc tải file trước khi quét.', 'error');
+    setStatus('Vui lòng nhập dữ liệu hoặc tải file trước khi tạo đề.', 'error');
     return;
   }
 
   const result = scanQuestionsFromText(text);
-  if (result.hasStructure) {
-    setQuestions(result.questions);
-    showToast(`Đã nhận diện thành công ${result.questions.length} câu hỏi!`);
+  if (result.hasStructure && result.questions.length > 0) {
+    applyNormalizedBank(result.questions, 'Dữ liệu chuẩn hóa');
   } else {
-    // Kích hoạt Fallback AI Modal
+    if (aiConfirmCount) aiConfirmCount.textContent = String(getQuestionCount());
     aiConfirmModal.hidden = false;
   }
 }
 
-async function requestAiGeneration(isApproved) {
+function applyNormalizedBank(questions, sourceLabel) {
+  editingQuestionIndex = -1;
+  fullBankQuestions = [...questions];
+  currentBranch = 'normalized';
+  const targetN = getQuestionCount();
+
+  if (fullBankQuestions.length > targetN) {
+    currentQuestions = sampleRandomQuestions(fullBankQuestions, targetN);
+  } else {
+    currentQuestions = [...fullBankQuestions];
+  }
+
+  updatePreviewStatusHeader(sourceLabel);
+  renderQuestionsPreview();
+  saveDraftNow();
+}
+
+function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
+  const targetN = getQuestionCount();
+  const missingCount = countMissingAnswers(currentQuestions);
+
+  if (currentBranch === 'normalized' && currentQuestions.length < targetN) {
+    btnAiTopUp.hidden = false;
+    topUpTargetSpan.textContent = String(targetN);
+  } else {
+    btnAiTopUp.hidden = true;
+  }
+
+  const missingNote = missingCount > 0
+    ? ` ⚠️ Còn ${missingCount} câu chưa rõ đáp án đúng — hãy bấm trực tiếp vào phương án đúng bên dưới.`
+    : ' Bấm vào phương án bất kỳ để đổi đáp án đúng hoặc bấm Sửa/Xóa.';
+
+  if (fullBankQuestions.length > currentQuestions.length) {
+    previewSubtitle.textContent = `${sourceLabel}: Lấy ngẫu nhiên ${currentQuestions.length}/${fullBankQuestions.length} câu.${missingNote}`;
+  } else {
+    previewSubtitle.textContent = `${sourceLabel}: ${currentQuestions.length} câu hỏi.${missingNote}`;
+  }
+
+  if (missingCount > 0) {
+    setStatus(
+      `Đã nhận diện ${currentQuestions.length} câu, nhưng còn ${missingCount} câu thiếu đáp án đúng. Vui lòng bấm chọn đáp án đúng trên thẻ câu hỏi!`,
+      'warning'
+    );
+  } else if (currentBranch === 'normalized' && currentQuestions.length < targetN) {
+    setStatus(`Đã nhận diện ${currentQuestions.length} câu (ít hơn mục tiêu ${targetN} câu).`, 'warning');
+  } else {
+    setStatus(`Sẵn sàng ${currentQuestions.length} câu hỏi hợp lệ.`, 'success');
+  }
+}
+
+async function handleAiTopUp() {
+  const targetN = getQuestionCount();
+  const missing = targetN - currentQuestions.length;
+  if (missing <= 0) {
+    btnAiTopUp.hidden = true;
+    return;
+  }
+  await generateQuestionsWithAi(missing, true);
+}
+
+async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
   const text = rawInput.value.trim();
   if (!text) {
-    showToast('Chưa có nội dung để AI tạo câu hỏi.', 'error');
+    setStatus('Chưa có văn bản nguồn để AI tạo câu hỏi.', 'error');
     return;
   }
 
-  showToast('Đang gọi AI tạo bài trắc nghiệm chuẩn DEC...', 'info');
-  const customKey = localStorage.getItem('qq_gemini_key') || '';
-
-  try {
-    const res = await fetch('/api/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text,
-        questionCount: 10,
-        customApiKey: customKey,
-        topic: quizTitle.value.trim()
-      })
-    });
-
-    const data = await res.json();
-    if (!res.ok || data.error) {
-      throw new Error(data.error || 'Lỗi sinh câu hỏi AI');
-    }
-
-    if (data.questions && data.questions.length > 0) {
-      setQuestions(data.questions);
-      rawInput.value = JSON.stringify(data.questions, null, 2);
-      showToast(`AI đã tạo thành công ${data.questions.length} câu hỏi chuẩn DEC!`);
-    } else {
-      showToast('AI không thể tạo câu hỏi từ nội dung này.', 'error');
-    }
-  } catch (err) {
-    showToast(err.message, 'error');
+  editingQuestionIndex = -1;
+  const needed = Math.max(1, Math.min(QUESTION_MAX, Number(totalNeeded) || getQuestionCount()));
+  const batches = [];
+  let remaining = needed;
+  while (remaining > 0) {
+    const chunk = Math.min(AI_BATCH_SIZE, remaining);
+    batches.push(chunk);
+    remaining -= chunk;
   }
+
+  const baseCount = isTopUp ? currentQuestions.length : 0;
+  const totalGoal = baseCount + needed;
+  const collected = isTopUp ? [...currentQuestions] : [];
+  let batchIdx = 0;
+
+  const commitCollectedProgress = (subtitleText) => {
+    if (collected.length === 0) return;
+    currentBranch = 'ai';
+    currentQuestions = [...collected];
+    fullBankQuestions = [...collected];
+    btnAiTopUp.hidden = collected.length >= getQuestionCount();
+    previewSubtitle.textContent = subtitleText;
+    renderQuestionsPreview({ scroll: batchIdx === 0 });
+    saveDraftNow();
+  };
+
+  const runFromCurrentBatch = async () => {
+    const controller = beginAbortableTask();
+    try {
+      while (batchIdx < batches.length) {
+        const batchCount = batches[batchIdx];
+        setStatus(
+          `Đang gọi AI sinh đợt ${batchIdx + 1}/${batches.length} (${collected.length}/${totalGoal} câu)...`,
+          'info'
+        );
+
+        const res = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            text,
+            questionCount: batchCount,
+            customApiKey: getCustomApiKey(),
+            topic: quizTitle.value.trim(),
+            existingQuestions: collected.map((item) => item.q)
+          })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (handleQuotaErrorIfNeeded(res.status, data, runFromCurrentBatch)) {
+          return;
+        }
+
+        if (!res.ok || data.error) {
+          throw new Error(data.error || 'Lỗi sinh câu hỏi AI.');
+        }
+
+        if (Array.isArray(data.questions) && data.questions.length > 0) {
+          collected.push(...data.questions);
+          batchIdx += 1;
+          commitCollectedProgress(
+            `AI đã sinh ${collected.length}/${totalGoal} câu hỏi chuẩn DEC kèm giải thích.`
+          );
+        } else {
+          throw new Error('AI không trả về câu hỏi hợp lệ ở đợt này.');
+        }
+      }
+
+      updatePreviewStatusHeader('Gemini AI');
+      setStatus(`Hoàn tất! Đã tạo ${collected.length} câu hỏi kèm giải thích.`, 'success');
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        if (collected.length > 0) {
+          setStatus(`Đã dừng theo yêu cầu. Giữ lại ${collected.length} câu hỏi đã tạo.`, 'warning');
+        } else {
+          setStatus('Đã dừng gọi AI.', 'warning');
+        }
+        return;
+      }
+      const savedNote = collected.length > 0 ? ` (đã giữ lại ${collected.length} câu ở các đợt trước)` : '';
+      setStatus(`${err.message || 'Lỗi khi gọi AI.'}${savedNote}`, 'error');
+    } finally {
+      endAbortableTask(controller);
+    }
+  };
+
+  await runFromCurrentBatch();
 }
 
-function setQuestions(questions) {
-  currentQuestions = questions;
-  renderQuestionsPreview();
-  previewPanel.style.display = 'block';
-  previewPanel.scrollIntoView({ behavior: 'smooth' });
+function handleQuotaErrorIfNeeded(status, data, retryFn) {
+  if (status === 429 && data?.code === 'SERVER_QUOTA_EXCEEDED') {
+    pendingQuotaRetry = retryFn;
+    quotaApiKeyInput.value = getCustomApiKey();
+    quotaAlertModal.hidden = false;
+    setStatus('Hạn mức máy chủ đã hết. Vui lòng nhập API Key cá nhân.', 'warning');
+    return true;
+  }
+  return false;
 }
 
-function renderQuestionsPreview() {
-  questionCountBadge.textContent = currentQuestions.length;
+function renderQuestionsPreview(options = {}) {
+  const shouldScroll = options.scroll !== false;
+  questionCountBadge.textContent = String(currentQuestions.length);
   questionsContainer.innerHTML = '';
 
   currentQuestions.forEach((q, qIdx) => {
+    const answered = isQuestionAnswered(q);
     const card = document.createElement('div');
-    card.className = 'question-card';
+    card.className = answered ? 'qq-question-card' : 'qq-question-card is-missing-answer';
+    card.dataset.qIndex = String(qIdx);
+
+    if (editingQuestionIndex === qIdx) {
+      card.innerHTML = buildInlineEditCardHtml(q, qIdx);
+      questionsContainer.appendChild(card);
+      return;
+    }
 
     let optionsHtml = '';
     (q.a || []).forEach((opt, optIdx) => {
       const isCorrect = opt.correct ? 'is-correct' : '';
-      const checkIcon = opt.correct ? '<i class="fa-solid fa-check"></i>' : '';
+      const checkIcon = opt.correct ? '<i class="fa-solid fa-check" aria-hidden="true"></i>' : '';
+      const letter = String.fromCharCode(65 + optIdx);
       optionsHtml += `
-        <div class="option-pill ${isCorrect}">
-          <span><b>${String.fromCharCode(65 + optIdx)}.</b> ${escapeHtml(opt.text)}</span>
+        <button type="button" class="qq-option-pill ${isCorrect}" data-action="pick-correct" data-q-index="${qIdx}" data-opt-index="${optIdx}" title="Bấm để đặt ${letter} làm đáp án đúng">
+          <span><b>${letter}.</b> ${escapeHtml(opt.text)}</span>
           ${checkIcon}
-        </div>
+        </button>
       `;
     });
 
-    const explanationHtml = q.a?.find(opt => opt.correct)?.explanation || '';
+    const missingBanner = answered
+      ? ''
+      : '<div class="qq-missing-badge"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Chưa có đáp án đúng — bấm chọn 1 phương án bên dưới</div>';
 
+    const correctExp = q.a?.find((opt) => opt.correct)?.explanation || '';
     card.innerHTML = `
-      <div class="q-title">Câu ${qIdx + 1}: ${escapeHtml(q.q)}</div>
-      <div class="options-grid">${optionsHtml}</div>
-      ${explanationHtml ? `<div class="explanation-box">💡 <b>Giải thích:</b> ${escapeHtml(explanationHtml)}</div>` : ''}
+      <div class="qq-card-topbar">
+        <div class="qq-q-title">Câu ${qIdx + 1}: ${escapeHtml(q.q)}</div>
+        <div class="qq-card-tools">
+          <button type="button" class="btn ghost qq-tool-btn" data-action="edit-q" data-q-index="${qIdx}" title="Sửa câu hỏi này">
+            <i class="fa-solid fa-pen" aria-hidden="true"></i> Sửa
+          </button>
+          <button type="button" class="btn ghost qq-tool-btn qq-tool-danger" data-action="delete-q" data-q-index="${qIdx}" title="Xóa câu hỏi này">
+            <i class="fa-solid fa-trash" aria-hidden="true"></i>
+          </button>
+        </div>
+      </div>
+      ${missingBanner}
+      <div class="qq-options-grid">${optionsHtml}</div>
+      ${correctExp ? `<div class="qq-explanation-box">💡 <b>Giải thích:</b> ${escapeHtml(correctExp)}</div>` : ''}
     `;
 
     questionsContainer.appendChild(card);
   });
+
+  previewPanel.hidden = currentQuestions.length === 0;
+  if (shouldScroll && !previewPanel.hidden) {
+    previewPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 }
 
-async function handleDownloadHtml() {
-  if (!currentQuestions.length) {
-    showToast('Chưa có câu hỏi để xuất file.', 'error');
+function buildInlineEditCardHtml(q, qIdx) {
+  const opts = Array.isArray(q.a) ? q.a : [];
+  const correctExp = opts.find((o) => o.correct)?.explanation || '';
+
+  const optInputsHtml = opts.map((opt, optIdx) => {
+    const letter = String.fromCharCode(65 + optIdx);
+    const checked = opt.correct ? 'checked' : '';
+    return `
+      <div class="qq-edit-opt-row">
+        <label class="qq-edit-radio-label" title="Chọn ${letter} là đáp án đúng">
+          <input type="radio" name="qq-edit-correct-${qIdx}" value="${optIdx}" ${checked} />
+          <span>${letter}</span>
+        </label>
+        <input type="text" class="qq-edit-opt-input" data-opt-input="${optIdx}" value="${escapeHtml(opt.text)}" placeholder="Nội dung phương án ${letter}" />
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="qq-edit-form">
+      <label class="qq-edit-label">Nội dung Câu ${qIdx + 1}:</label>
+      <textarea class="qq-edit-q-input" rows="2">${escapeHtml(q.q)}</textarea>
+      <label class="qq-edit-label">Phương án &amp; Đáp án đúng (tích tròn ở đầu dòng):</label>
+      <div class="qq-edit-opts-list">${optInputsHtml}</div>
+      <label class="qq-edit-label">Giải thích đáp án đúng (tùy chọn):</label>
+      <input type="text" class="qq-edit-exp-input" value="${escapeHtml(correctExp)}" placeholder="Nhập giải thích ngắn gọn..." />
+      <div class="qq-edit-actions">
+        <button type="button" class="btn ghost qq-mini-btn" data-action="cancel-edit" data-q-index="${qIdx}">Hủy</button>
+        <button type="button" class="btn primary qq-mini-btn" data-action="save-edit" data-q-index="${qIdx}">Lưu câu ${qIdx + 1}</button>
+      </div>
+    </div>
+  `;
+}
+
+function handlePreviewContainerClick(event) {
+  const actionEl = event.target.closest('[data-action]');
+  if (!actionEl) return;
+
+  const action = actionEl.dataset.action;
+  const qIdx = Number(actionEl.dataset.qIndex);
+  if (!Number.isInteger(qIdx) || qIdx < 0 || qIdx >= currentQuestions.length) return;
+
+  if (action === 'pick-correct') {
+    const optIdx = Number(actionEl.dataset.optIndex);
+    const targetQ = currentQuestions[qIdx];
+    if (!targetQ || !Array.isArray(targetQ.a) || !targetQ.a[optIdx]) return;
+
+    const prevExp = targetQ.a.find((o) => o.correct)?.explanation || '';
+    targetQ.a = targetQ.a.map((opt, idx) => ({
+      text: opt.text,
+      ...(idx === optIdx ? { correct: true } : {}),
+      explanation: idx === optIdx ? (opt.explanation || prevExp) : opt.explanation
+    }));
+    delete targetQ.missingAnswer;
+
+    updatePreviewStatusHeader();
+    renderQuestionsPreview({ scroll: false });
+    saveDraftNow();
     return;
   }
 
-  showToast('Đang đóng gói file QTemp.html...');
+  if (action === 'edit-q') {
+    editingQuestionIndex = qIdx;
+    renderQuestionsPreview({ scroll: false });
+    return;
+  }
+
+  if (action === 'cancel-edit') {
+    editingQuestionIndex = -1;
+    renderQuestionsPreview({ scroll: false });
+    return;
+  }
+
+  if (action === 'save-edit') {
+    const card = actionEl.closest('.qq-question-card');
+    if (!card) return;
+    const qInput = card.querySelector('.qq-edit-q-input');
+    const expInput = card.querySelector('.qq-edit-exp-input');
+    const checkedRadio = card.querySelector(`input[name="qq-edit-correct-${qIdx}"]:checked`);
+    const optInputs = Array.from(card.querySelectorAll('[data-opt-input]'));
+
+    const newQText = (qInput?.value || '').trim();
+    if (!newQText) {
+      setStatus('Nội dung câu hỏi không được để trống.', 'error');
+      qInput?.focus();
+      return;
+    }
+
+    const selectedCorrectIdx = checkedRadio ? Number(checkedRadio.value) : -1;
+    const newExplanation = (expInput?.value || '').trim();
+    const prevOpts = currentQuestions[qIdx].a || [];
+
+    const updatedOpts = [];
+    let finalCorrectIdx = -1;
+
+    optInputs.forEach((input, idx) => {
+      const val = input.value.trim();
+      if (!val) return;
+      const isSelected = idx === selectedCorrectIdx;
+      if (isSelected) finalCorrectIdx = updatedOpts.length;
+      updatedOpts.push({
+        text: val,
+        explanation: isSelected ? newExplanation : (prevOpts[idx]?.explanation || '')
+      });
+    });
+
+    if (updatedOpts.length < 2) {
+      setStatus('Mỗi câu hỏi cần ít nhất 2 phương án trả lời.', 'error');
+      return;
+    }
+
+    if (finalCorrectIdx >= 0) {
+      updatedOpts[finalCorrectIdx].correct = true;
+    }
+
+    currentQuestions[qIdx] = {
+      q: newQText,
+      a: updatedOpts,
+      ...(finalCorrectIdx === -1 ? { missingAnswer: true } : {})
+    };
+    editingQuestionIndex = -1;
+    updatePreviewStatusHeader();
+    renderQuestionsPreview({ scroll: false });
+    saveDraftNow();
+    setStatus(`Đã cập nhật Câu ${qIdx + 1}.`, 'success');
+    return;
+  }
+
+  if (action === 'delete-q') {
+    currentQuestions.splice(qIdx, 1);
+    if (editingQuestionIndex === qIdx) {
+      editingQuestionIndex = -1;
+    } else if (editingQuestionIndex > qIdx) {
+      editingQuestionIndex -= 1;
+    }
+
+    if (currentQuestions.length === 0) {
+      previewPanel.hidden = true;
+      questionsContainer.innerHTML = '';
+      saveDraftNow();
+      setStatus('Đã xóa hết câu hỏi trong danh sách xem trước.', 'info');
+      return;
+    }
+
+    updatePreviewStatusHeader();
+    renderQuestionsPreview({ scroll: false });
+    saveDraftNow();
+  }
+}
+
+function validateQuestionsReadyForOutput() {
+  if (!currentQuestions.length) {
+    setStatus('Chưa có câu hỏi nào trong đề.', 'error');
+    return false;
+  }
+
+  const firstMissingIdx = currentQuestions.findIndex((q) => !isQuestionAnswered(q));
+  if (firstMissingIdx !== -1) {
+    const missingTotal = countMissingAnswers(currentQuestions);
+    setStatus(
+      `Còn ${missingTotal} câu chưa có đáp án đúng (bắt đầu từ Câu ${firstMissingIdx + 1}). Hãy bấm chọn phương án đúng trên danh sách xem trước!`,
+      'error'
+    );
+    const missingCard = questionsContainer.querySelector(`[data-q-index="${firstMissingIdx}"]`);
+    missingCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return false;
+  }
+
+  return true;
+}
+
+async function handlePlayNow() {
+  if (!validateQuestionsReadyForOutput()) return;
+
   try {
     const title = quizTitle.value.trim() || 'DEC Quiz';
-    const html = await buildStandaloneQuizHtml(title, currentQuestions);
+    const timeLimitMinutes = getTimeLimitMinutes();
+    const html = await buildStandaloneQuizHtml(title, currentQuestions, { timeLimitMinutes });
+    quizRunnerFrame.srcdoc = html;
+    quizRunnerOverlay.hidden = false;
+  } catch (err) {
+    setStatus(err.message || 'Không thể mở giao diện làm bài.', 'error');
+  }
+}
+
+async function handleDownloadHtml() {
+  if (!validateQuestionsReadyForOutput()) return;
+
+  setStatus('Đang đóng gói file HTML offline...', 'info');
+  try {
+    const title = quizTitle.value.trim() || 'DEC Quiz';
+    const timeLimitMinutes = getTimeLimitMinutes();
+    const html = await buildStandaloneQuizHtml(title, currentQuestions, { timeLimitMinutes });
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -319,66 +956,88 @@ async function handleDownloadHtml() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 
-    showToast('Đã tải bài thi về máy!');
+    setStatus('Đã tải bài thi HTML (offline 100%) về máy!', 'success');
   } catch (err) {
-    showToast(err.message || 'Lỗi khi đóng gói HTML', 'error');
+    setStatus(err.message || 'Lỗi khi đóng gói HTML.', 'error');
   }
 }
 
 async function handlePublish() {
-  if (!currentQuestions.length) {
-    showToast('Chưa có câu hỏi để xuất bản.', 'error');
-    return;
-  }
+  if (!validateQuestionsReadyForOutput()) return;
 
-  showToast('Đang xuất bản lên Cloudflare...');
+  setStatus('Đang xuất bản bài thi lên Cloudflare...', 'info');
+  setBusyState(true);
   try {
     const title = quizTitle.value.trim() || 'DEC Quiz';
-    const html = await buildStandaloneQuizHtml(title, currentQuestions);
+    const timeLimitMinutes = getTimeLimitMinutes();
 
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title,
-        html,
-        questionsCount: currentQuestions.length
+        timeLimitMinutes,
+        questions: currentQuestions
       })
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok || data.error) {
-      throw new Error(data.error || 'Lỗi xuất bản bài thi');
+      throw new Error(data.error || 'Lỗi xuất bản lên Cloudflare KV.');
     }
 
     publishedUrlInput.value = data.url;
     btnOpenQuiz.href = data.url;
     publishModal.hidden = false;
-    showToast('Xuất bản thành công!');
+    setStatus('Đã xuất bản link chia sẻ thành công!', 'success');
   } catch (err) {
-    showToast(err.message || 'Lỗi xuất bản', 'error');
+    setStatus(err.message || 'Lỗi xuất bản.', 'error');
+  } finally {
+    setBusyState(false);
   }
 }
 
-function showToast(msg, type = 'info') {
-  if (!toastEl) return;
-  toastEl.textContent = msg;
-  toastEl.className = `toast ${type}`;
-  toastEl.style.display = 'flex';
-  setTimeout(() => {
-    toastEl.style.display = 'none';
-  }, 4000);
+function sampleRandomQuestions(bank, count) {
+  const pool = [...bank];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
 }
 
-function escapeHtml(str) {
-  return (str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function beginAbortableTask() {
+  if (activeAbortController) {
+    activeAbortController.abort();
+  }
+  const controller = new AbortController();
+  activeAbortController = controller;
+  setBusyState(true, true);
+  return controller;
 }
 
-function safeFilename(title) {
-  return (title || 'quiz').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+function endAbortableTask(controller) {
+  if (activeAbortController === controller) {
+    activeAbortController = null;
+    setBusyState(false, false);
+  }
+}
+
+function setBusyState(isBusy, canAbort = false) {
+  [btnScan, btnAiGenerate, btnAiTopUp, importBankBtn, btnPublish].forEach((el) => {
+    if (el) el.disabled = isBusy;
+  });
+  if (btnCancelAi) {
+    btnCancelAi.hidden = !(isBusy && canAbort);
+  }
+}
+
+function setStatus(message, type = 'info') {
+  if (!statusEl) return;
+  statusEl.textContent = message;
+  statusEl.className = `status ${type}`;
+}
+
+function safeFilename(name) {
+  return name.replace(/[^a-zA-Z0-9_\-\u00C0-\u1EF9\s]/g, '').trim().replace(/\s+/g, '_') || 'DEC_Quiz';
 }

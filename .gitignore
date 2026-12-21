@@ -6,3 +6,12 @@ Thumbs.db
 *.log
 .env
 .env.local
+.dev.vars
+.dev.vars*
+
+# Dữ liệu người dùng & tài liệu nội bộ không đẩy lên GitHub
+UserData/
+DOCS/
+Temp/
+__pycache__/
+*.pyc

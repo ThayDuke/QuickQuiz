@@ -1,13 +1,15 @@
 /*
   Offline font shim for DEC classroom flow.
-  Keep the DMU font-family contract without depending on Google Fonts.
+  Prioritizes compressed WOFF2 assets before TTF fallback.
 */
 @font-face {
   font-family: "Be Vietnam Pro";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("fonts/be-vietnam-pro/be-vietnam-pro-400.ttf") format("truetype");
+  src:
+    url("fonts/be-vietnam-pro/be-vietnam-pro-400.woff2") format("woff2"),
+    url("fonts/be-vietnam-pro/be-vietnam-pro-400.ttf") format("truetype");
 }
 
 @font-face {
@@ -39,7 +41,9 @@
   font-style: normal;
   font-weight: 800;
   font-display: swap;
-  src: url("fonts/be-vietnam-pro/be-vietnam-pro-800.ttf") format("truetype");
+  src:
+    url("fonts/be-vietnam-pro/be-vietnam-pro-800.woff2") format("woff2"),
+    url("fonts/be-vietnam-pro/be-vietnam-pro-800.ttf") format("truetype");
 }
 
 @font-face {

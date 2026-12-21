@@ -1,45 +1,73 @@
 /**
  * QuickQuiz QTemp Builder
- * Đóng gói câu hỏi chuẩn DEC vào template QTemp.html độc lập
+ * Đóng gói câu hỏi chuẩn DEC vào template QTemp.html độc lập (dùng chung cho Browser & Edge Worker)
  */
 
-export async function buildStandaloneQuizHtml(title, questions) {
-  // Tải template QTemp gốc
-  const res = await fetch('/templates/QTemp.html', { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error('Không thể tải template QTemp.html');
-  }
-  const template = await res.text();
+let cachedQTempHtml = null;
 
-  const quizTitle = (title || 'Bài tập trắc nghiệm DEC').trim();
-  const questionCount = questions.length;
-  const questionBankJson = JSON.stringify(questions, null, 2);
-
-  let output = template;
-
-  // Thay thế tiêu đề bài học
-  output = output.replace(/\$\{LESSONTITLE\}/g, escapeHtml(quizTitle));
-  output = output.replace(/<title>.*?<\/title>/i, `<title>${escapeHtml(quizTitle)} - DEC Quiz<\/title>`);
-
-  // Thay thế fullQuestionBank
-  const bankRegex = /\b(?:const|let|var)\s+fullQuestionBank\s*=\s*\[[\s\S]*?\];/;
-  if (!bankRegex.test(output)) {
-    throw new Error('Template QTemp thiếu placeholder fullQuestionBank.');
-  }
-  output = output.replace(bankRegex, `let fullQuestionBank = ${questionBankJson};`);
-
-  // Cập nhật TOTAL_QUESTIONS
-  output = output.replace(/\bconst\s+TOTAL_QUESTIONS\s*=\s*\d+\s*;/, `const TOTAL_QUESTIONS = ${questionCount};`);
-  output = output.replace(/__TOTAL_QUESTIONS__/g, String(questionCount));
-
-  return output;
-}
-
-function escapeHtml(str) {
-  return (str || '')
+export function escapeHtml(str) {
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function serializeForInlineScript(data) {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+export function renderQuizTemplateHtml(template, title, questions, options = {}) {
+  if (typeof template !== 'string' || !template.trim()) {
+    throw new Error('Nội dung template QTemp.html trống hoặc không hợp lệ.');
+  }
+
+  const safeQuestions = Array.isArray(questions) ? questions : [];
+  const quizTitle = String(title || 'Bài tập trắc nghiệm DEC').trim();
+  const safeTitle = escapeHtml(quizTitle);
+  const questionCount = safeQuestions.length;
+  const timeLimitMinutes = Math.max(0, Math.min(999, Math.round(Number(options.timeLimitMinutes) || 0)));
+  const questionBankJson = serializeForInlineScript(safeQuestions);
+
+  const bankRegex = /\b(?:const|let|var)\s+fullQuestionBank\s*=\s*\[[\s\S]*?\];/;
+  if (!bankRegex.test(template)) {
+    throw new Error('Template QTemp thiếu placeholder fullQuestionBank.');
+  }
+
+  let output = template;
+  output = output.replace(/\$\{LESSONTITLE\}/g, () => safeTitle);
+  output = output.replace(/<title>.*?<\/title>/i, () => `<title>${safeTitle} - DEC Quiz</title>`);
+  output = output.replace(bankRegex, () => `let fullQuestionBank = ${questionBankJson};`);
+  output = output.replace(
+    /\bconst\s+DEFAULT_QUESTION_COUNT\s*=\s*\d+\s*;/,
+    () => `const DEFAULT_QUESTION_COUNT = ${Math.max(1, questionCount)};`
+  );
+  output = output.replace(
+    /\bconst\s+QUIZ_TIME_LIMIT_MINUTES\s*=\s*\d+\s*;/,
+    () => `const QUIZ_TIME_LIMIT_MINUTES = ${timeLimitMinutes};`
+  );
+  output = output.replace(
+    /\bconst\s+TOTAL_QUESTIONS\s*=\s*\d+\s*;/,
+    () => `const TOTAL_QUESTIONS = ${questionCount};`
+  );
+  output = output.replace(/__TOTAL_QUESTIONS__/g, () => String(questionCount));
+
+  return output;
+}
+
+export async function buildStandaloneQuizHtml(title, questions, options = {}) {
+  if (!cachedQTempHtml) {
+    const res = await fetch('./templates/QTemp.html');
+    if (!res.ok) {
+      throw new Error('Không thể tải template QTemp.html');
+    }
+    cachedQTempHtml = await res.text();
+  }
+
+  return renderQuizTemplateHtml(cachedQTempHtml, title, questions, options);
 }

@@ -1,0 +1,648 @@
+/* ToolQuiz authoring surface. Shared shell, typography, controls, state, and
+   theme toggle rules come from Tools/assets/shared/*. */
+
+.title-input {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+}
+
+.import-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+}
+
+.file-input-hidden {
+  display: none;
+}
+
+.input-group-row {
+  display: flex;
+  gap: var(--spacing-sm);
+  align-items: stretch;
+  margin-bottom: var(--spacing-sm);
+}
+
+.config-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+  margin-bottom: 0;
+}
+
+.config-label {
+  color: var(--heading-text);
+  font-family: "Be Vietnam Pro", sans-serif;
+  font-size: 1.05rem;
+  font-weight: var(--font-weight-black);
+  margin: 0;
+  text-transform: uppercase;
+}
+
+body[data-theme="elegant"] .config-label {
+  background: var(--section-heading-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.config-select {
+  width: auto;
+  min-width: 90px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.95em;
+  font-weight: 600;
+  color: var(--primary-pink);
+  cursor: pointer;
+}
+
+.prompt-body textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+#items {
+  min-height: 368px;
+}
+
+.quiz-remaster-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(114, 137, 167, 0.18);
+}
+
+.quiz-remaster-btn {
+  min-width: 240px;
+}
+
+.dmu-alert-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-md);
+  background: rgba(22, 39, 58, 0.42);
+  backdrop-filter: blur(5px);
+}
+
+.dmu-alert-overlay[hidden] {
+  display: none;
+}
+
+.dmu-alert {
+  width: min(100%, 460px);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
+  padding: 22px;
+  color: var(--text-color);
+  background: var(--surface-white);
+  border: 1px solid var(--border-main);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-diffuse), var(--shadow-inset);
+}
+
+.dmu-alert-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  border-radius: 50%;
+  font-size: 1.1rem;
+}
+
+.dmu-alert-copy h2,
+.dmu-alert-copy p {
+  margin: 0;
+}
+
+.dmu-alert-copy h2 {
+  color: var(--heading-text);
+  font-size: 1.12rem;
+  font-weight: var(--font-weight-black);
+}
+
+.dmu-alert-copy p {
+  margin-top: 5px;
+  line-height: 1.5;
+}
+
+.dmu-alert-copy .dmu-alert-note {
+  color: var(--muted-text);
+  font-size: 0.9rem;
+}
+
+.dmu-alert-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  margin-top: 2px;
+}
+
+/* Responsive constraints match ToolSlide for perfect uniformity */
+@media (max-width: 760px) {
+  #items,
+  .prompt-body textarea {
+    min-height: 300px;
+  }
+
+  .btns {
+    flex-direction: column;
+  }
+
+  .btns .btn {
+    width: 100%;
+  }
+
+  .quiz-remaster-btn {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .dmu-alert {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 18px;
+  }
+
+  .dmu-alert-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .input-group-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .import-btn {
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  body {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  h1 {
+    font-size: 1.08rem;
+  }
+
+  .container {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+}
+
+/* === QuickQuiz by DEC Extensions === */
+.qq-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin-bottom: 10px;
+}
+
+.qq-title {
+  margin: 0;
+}
+
+.qq-settings-btn {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border-main);
+  background: var(--surface-white);
+  color: var(--heading-text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  box-shadow: var(--control-shadow);
+  transition: var(--transition-fast);
+}
+
+.qq-settings-btn:hover {
+  border-color: var(--primary-blue);
+  color: var(--primary-blue);
+  transform: translateY(-50%) rotate(25deg);
+}
+
+.qq-textarea-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  margin-bottom: 8px;
+}
+
+.qq-inline-label {
+  margin: 0 !important;
+}
+
+.qq-mini-btn {
+  min-height: 30px !important;
+  min-width: auto !important;
+  padding: 4px 12px !important;
+  font-size: 0.82rem !important;
+}
+
+#rawInput {
+  min-height: 240px;
+}
+
+#rawInput.dragover {
+  border-color: var(--primary-blue);
+  box-shadow: var(--focus-shadow);
+  background: var(--surface-neutral-soft);
+}
+
+.qq-controls-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 28px;
+  margin-top: 16px;
+  align-items: center;
+}
+
+.qq-stepper-row {
+  margin-top: 0 !important;
+}
+
+.qq-stepper {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--border-main);
+  border-radius: var(--radius-sm);
+  background: var(--surface-white);
+  overflow: hidden;
+  box-shadow: var(--control-shadow);
+}
+
+.qq-stepper-input {
+  width: 64px !important;
+  height: 40px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  text-align: center;
+  font-size: 1rem !important;
+  font-weight: 700 !important;
+  color: var(--primary-pink) !important;
+  background: transparent !important;
+  padding: 0 6px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
+.qq-stepper-input:focus {
+  outline: none;
+}
+
+.qq-stepper-arrows {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border-main);
+}
+
+.qq-step-btn {
+  flex: 1;
+  width: 30px;
+  border: none;
+  background: var(--surface-neutral-soft);
+  color: var(--heading-text);
+  font-size: 0.65rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.qq-step-btn:first-child {
+  border-bottom: 1px solid var(--border-main);
+}
+
+.qq-step-btn:hover {
+  background: var(--primary-blue);
+  color: var(--button-text-on-fill);
+}
+
+.qq-preview-panel {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-main);
+}
+
+.qq-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.qq-preview-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--heading-text);
+}
+
+.qq-preview-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--muted-text);
+}
+
+.qq-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qq-questions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.qq-question-card {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-main);
+  background: var(--surface-white);
+}
+
+.qq-question-card.is-missing-answer {
+  border-color: var(--error-border);
+  background: var(--error-bg);
+}
+
+.qq-card-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.qq-q-title {
+  font-weight: 700;
+  color: var(--heading-text);
+  margin: 0;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.qq-card-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.qq-tool-btn {
+  min-height: 28px !important;
+  min-width: auto !important;
+  padding: 3px 9px !important;
+  font-size: 0.78rem !important;
+  border-radius: var(--radius-sm) !important;
+}
+
+.qq-tool-danger:hover {
+  color: var(--error-text) !important;
+  border-color: var(--error-border) !important;
+}
+
+.qq-missing-badge {
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--error-border);
+  background: var(--surface-white);
+  color: var(--error-text);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.qq-options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.qq-option-pill {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  color: var(--text-color);
+  cursor: pointer;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-main);
+  background: var(--surface-neutral-soft);
+  font-size: 0.92rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  transition: var(--transition-fast);
+}
+
+.qq-option-pill:hover {
+  border-color: var(--primary-blue);
+}
+
+.qq-option-pill.is-correct {
+  background: var(--success-bg);
+  color: var(--success-text);
+  border-color: var(--success-border);
+  font-weight: 600;
+}
+
+.qq-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qq-edit-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--heading-text);
+}
+
+.qq-edit-q-input,
+.qq-edit-opt-input,
+.qq-edit-exp-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-main);
+  background: var(--surface-neutral-soft);
+  color: var(--text-color);
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.qq-edit-opts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qq-edit-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qq-edit-radio-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--heading-text);
+  cursor: pointer;
+  min-width: 38px;
+}
+
+.qq-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.qq-explanation-box {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.qq-guide-body ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+  font-size: 0.92rem;
+  color: var(--text-color);
+}
+
+.qq-guide-body li + li {
+  margin-top: 6px;
+}
+
+.dec-footer {
+  margin-top: 18px;
+  padding: 10px 8px 4px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--muted-text);
+}
+
+.qq-modal-input {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-main);
+  background: var(--surface-neutral-soft);
+  color: var(--text-color);
+  font-size: 0.92rem;
+  box-sizing: border-box;
+}
+
+.qq-quota-steps {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--text-color);
+}
+
+.qq-privacy-pledge {
+  margin-top: 10px !important;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--success-text);
+}
+
+.qq-alert-icon-danger {
+  color: var(--error-text);
+  background: var(--error-bg);
+  border-color: var(--error-border);
+}
+
+.qq-alert-icon-success {
+  color: var(--success-text);
+  background: var(--success-bg);
+  border-color: var(--success-border);
+}
+
+.qq-runner-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.qq-runner-overlay[hidden] {
+  display: none;
+}
+
+.qq-runner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--surface-white);
+  border-bottom: 1px solid var(--border-main);
+}
+
+.qq-runner-label {
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: var(--heading-text);
+}
+
+.qq-runner-frame {
+  flex: 1;
+  width: 100%;
+  border: none;
+  background: transparent;
+}

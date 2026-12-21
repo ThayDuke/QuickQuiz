@@ -1,158 +1,212 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>QuickQuiz (QQ) - Biến dữ liệu thô thành bài trắc nghiệm DEC</title>
-  
-  <link rel="stylesheet" href="./vendor/dec-offline-fonts.css">
-  <link rel="stylesheet" href="./vendor/fontawesome/css/all.min.css">
-  <link rel="stylesheet" href="./css/app.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>QuickQuiz by DEC</title>
+  <link rel="stylesheet" href="./vendor/dec-offline-fonts.css" />
+  <link rel="stylesheet" href="./vendor/fontawesome/css/all.min.css" />
+  <link rel="stylesheet" href="./css/dec-ui-core.css" />
+  <link rel="stylesheet" href="./css/tool-quiz.css" />
 </head>
+
 <body>
-
-  <div class="container">
-    <!-- Header -->
-    <header class="app-header">
-      <div class="brand">
-        <div class="brand-icon"><i class="fa-solid fa-bolt"></i></div>
-        <div>
-          <h1 class="brand-title">Quick<span>Quiz</span></h1>
-          <p style="font-size: 0.75rem; color: var(--text-muted);">DEC Quiz Engine for Cloudflare</p>
-        </div>
+  <div class="page">
+    <div class="container">
+      <div class="qq-topbar">
+        <h1 class="dec-ui-game-title qq-title">QUICKQUIZ BY DEC</h1>
+        <button id="btnSettings" class="qq-settings-btn" type="button" title="Cài đặt Gemini API Key (BYOK)" aria-label="Cài đặt API Key">
+          <i class="fa-solid fa-gear" aria-hidden="true"></i>
+        </button>
       </div>
-      <div class="header-actions">
-        <button id="btnSettings" class="btn btn-icon" title="Cài đặt API Key"><i class="fa-solid fa-gear"></i></button>
-        <button id="btnThemeToggle" class="btn btn-icon" title="Chuyển chế độ Sáng/Tối"><i class="fa-solid fa-moon"></i></button>
+
+      <div class="card accent-panel">
+        <label class="main-label first-label" for="quizTitle">Tiêu đề bài tập</label>
+        <div class="input-group-row">
+          <input id="quizTitle" type="text" placeholder="Ví dụ: Đại từ chỉ định (Demonstratives)" class="title-input" value="Bài trắc nghiệm - DEC" />
+          <button id="importBankBtn" class="btn-pill-gradient import-btn" type="button">
+            <i class="fa-solid fa-upload" aria-hidden="true"></i>Import
+          </button>
+        </div>
+        <input type="file" id="fileInput" class="file-input-hidden" accept=".docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.txt,.json,.jsonl" />
+
+        <div class="qq-textarea-header">
+          <label class="main-label qq-inline-label" for="rawInput">Nội dung câu hỏi / Văn bản nguồn</label>
+          <button type="button" id="btnClearText" class="btn ghost qq-mini-btn">Xóa nhanh</button>
+        </div>
+        <textarea id="rawInput" class="dec-mono" placeholder="Dán trực tiếp câu hỏi đã chuẩn hóa (JSON / JS items / Câu 1: ... A. B. C. D. Đáp án: ...) hoặc văn bản thô bất kỳ, hoặc kéo thả file (.docx, .xlsx, .png, .jpg, .txt) vào đây..."></textarea>
+
+        <div class="qq-controls-grid">
+          <div class="config-row qq-stepper-row">
+            <label class="config-label" for="questionCountInput">Số câu hỏi:</label>
+            <div class="qq-stepper" data-target="questionCountInput">
+              <input id="questionCountInput" type="text" inputmode="numeric" maxlength="3" value="20" class="qq-stepper-input" aria-label="Số câu hỏi" />
+              <div class="qq-stepper-arrows">
+                <button type="button" class="qq-step-btn" data-step="5" aria-label="Tăng 5 câu">▲</button>
+                <button type="button" class="qq-step-btn" data-step="-5" aria-label="Giảm 5 câu">▼</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="config-row qq-stepper-row">
+            <label class="config-label" for="timeLimitInput">Thời gian (phút):</label>
+            <div class="qq-stepper" data-target="timeLimitInput">
+              <input id="timeLimitInput" type="text" inputmode="numeric" maxlength="3" value="20" class="qq-stepper-input" aria-label="Thời gian làm bài (phút)" />
+              <div class="qq-stepper-arrows">
+                <button type="button" class="qq-step-btn" data-step="5" aria-label="Tăng 5 phút">▲</button>
+                <button type="button" class="qq-step-btn" data-step="-5" aria-label="Giảm 5 phút">▼</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="btns">
+          <button type="button" id="btnScan" class="btn secondary">
+            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Quét &amp; Tạo đề
+          </button>
+          <button type="button" id="btnAiGenerate" class="btn primary">
+            <i class="fa-solid fa-brain" aria-hidden="true"></i> Dùng AI sinh đề
+          </button>
+          <button type="button" id="btnCancelAi" class="btn ghost" hidden>
+            <i class="fa-solid fa-stop" aria-hidden="true"></i> Dừng AI
+          </button>
+          <button type="button" id="clearAllBtn" class="btn danger">Xóa tất cả</button>
+        </div>
+
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+
+        <!-- Panel kết quả & hành động -->
+        <section id="previewPanel" class="qq-preview-panel" hidden>
+          <div class="qq-preview-header">
+            <div>
+              <h2 class="qq-preview-title">
+                Ngân hàng đề hiện tại (<span id="questionCountBadge">0</span> câu)
+              </h2>
+              <p id="previewSubtitle" class="qq-preview-subtitle"></p>
+            </div>
+            <div class="qq-preview-actions">
+              <button type="button" id="btnAiTopUp" class="btn secondary" hidden>
+                <i class="fa-solid fa-plus" aria-hidden="true"></i> Dùng AI sinh bù cho đủ <span id="topUpTargetSpan">20</span> câu
+              </button>
+              <button type="button" id="btnPlayNow" class="btn primary">
+                <i class="fa-solid fa-play" aria-hidden="true"></i> Làm bài ngay
+              </button>
+              <button type="button" id="btnPublish" class="btn secondary">
+                <i class="fa-solid fa-share-nodes" aria-hidden="true"></i> Chia sẻ Link
+              </button>
+              <button type="button" id="btnDownloadHtml" class="btn ghost">
+                <i class="fa-solid fa-download" aria-hidden="true"></i> Tải HTML
+              </button>
+            </div>
+          </div>
+          <div id="questionsContainer" class="qq-questions-list"></div>
+        </section>
+
+        <!-- Khối thu gọn Hướng dẫn sử dụng & Lưu ý -->
+        <details class="prompt-details">
+          <summary>
+            <span>Hướng dẫn sử dụng &amp; Lưu ý</span>
+          </summary>
+          <div class="prompt-body qq-guide-body">
+            <ul>
+              <li><b>Nhánh 1 – Dữ liệu đã chuẩn hóa</b> (JSON, JSONL, đề dạng <code>Câu 1: ... A. B. C. D. Đáp án: A</code> kèm bảng đáp án cuối đề, hoặc file <code>.xlsx</code> chuẩn cột): Hệ thống dùng trực tiếp làm ngân hàng câu hỏi, <b>không gọi AI</b> sinh thêm giải thích. Nếu ngân hàng nhiều hơn <b>N</b> câu sẽ lấy ngẫu nhiên <b>N</b> câu; nếu ít hơn <b>N</b> câu có thể làm ngay hoặc dùng AI sinh bù.</li>
+              <li><b>Nhánh 2 – Dữ liệu chưa chuẩn hóa</b> (văn bản thô, ghi chú, tài liệu <code>.docx</code> tự do, hoặc ảnh chụp đề): Ảnh được tự động nén tối ưu trên trình duyệt trước khi gửi Gemini AI bóc tách; văn bản thô được chia batch <b>20 câu/lần</b> khi <b>N &gt; 20</b> và giữ lại ngay các câu đã sinh nếu bấm Dừng.</li>
+              <li><b>Sửa nhanh &amp; Cấu hình linh hoạt:</b> Số câu từ <code>5–100</code> (mặc định <code>20</code>); Thời gian từ <code>5–180</code> phút hoặc nhập <code>0</code> nếu không giới hạn giờ. Trên khung xem trước đề, bấm trực tiếp vào phương án để chọn lại đáp án đúng hoặc bấm <b>Sửa / Xóa</b> từng câu.</li>
+              <li><b>API Key cá nhân (BYOK):</b> Bấm nút ⚙️ ở góc trên để nhập Gemini API Key lưu cục bộ trên trình duyệt (<code>localStorage</code>) nếu máy chủ hết hạn mức miễn phí.</li>
+            </ul>
+          </div>
+        </details>
       </div>
-    </header>
 
-    <!-- Main Workspace -->
-    <main>
-      <!-- Panel 1: Data Input -->
-      <section class="glass-panel">
-        <label class="input-label">Tiêu đề bài trắc nghiệm</label>
-        <div class="input-row">
-          <input type="text" id="quizTitle" class="text-input" placeholder="Ví dụ: Đại từ chỉ định (Demonstratives) - Level A2" value="Bài trắc nghiệm - DEC">
-        </div>
-
-        <!-- Drag & Drop Zone -->
-        <div id="dropzone" class="dropzone">
-          <i class="fa-solid fa-cloud-arrow-up dropzone-icon"></i>
-          <h3 class="dropzone-title">Kéo & thả file Word, Excel hoặc Ảnh vào đây</h3>
-          <p class="dropzone-desc">Hoặc bấm vào ô để chọn file từ máy tính</p>
-          <div class="badge-row">
-            <span class="badge"><i class="fa-solid fa-file-word"></i> .docx</span>
-            <span class="badge"><i class="fa-solid fa-file-excel"></i> .xlsx, .xls</span>
-            <span class="badge"><i class="fa-solid fa-file-image"></i> .png, .jpg</span>
-            <span class="badge"><i class="fa-solid fa-file-lines"></i> .txt</span>
-          </div>
-          <input type="file" id="fileInput" hidden accept=".docx,.xlsx,.xls,.png,.jpg,.jpeg,.txt">
-        </div>
-
-        <!-- Raw Textarea -->
-        <div style="margin-top: 1.5rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-            <label class="input-label" style="margin: 0;">Hoặc dán nội dung văn bản thô / JSON câu hỏi</label>
-            <button id="btnClearText" class="btn btn-secondary" style="padding: 0.3rem 0.75rem; font-size: 0.75rem;">Xóa</button>
-          </div>
-          <textarea id="rawInput" class="raw-textarea" placeholder="Dán nội dung câu hỏi trắc nghiệm hoặc văn bản bất kỳ vào đây...
-Ví dụ:
-Câu 1: Số 1 trong tiếng Anh viết là gì?
-A. One
-B. Two
-C. Three
-D. Ten
-Đáp án: A
-Giải thích: One là số 1."></textarea>
-        </div>
-
-        <!-- Actions -->
-        <div class="action-bar">
-          <button id="btnScan" class="btn btn-primary"><i class="fa-solid fa-wand-magic-sparkles"></i> Quét & Bóc tách</button>
-          <button id="btnAiGenerate" class="btn btn-secondary"><i class="fa-solid fa-brain"></i> Dùng AI tạo 10 câu</button>
-        </div>
-      </section>
-
-      <!-- Panel 2: Preview & Export -->
-      <section id="previewPanel" class="glass-panel" style="display: none;">
-        <div class="preview-header">
-          <div>
-            <h2 style="font-size: 1.2rem; font-weight: 800;">Ngân hàng câu hỏi (<span id="questionCountBadge">0</span> câu)</h2>
-            <p style="font-size: 0.8rem; color: var(--text-muted);">Kiểm tra lại câu hỏi trước khi xuất bản hoặc tải về</p>
-          </div>
-          <div style="display: flex; gap: 0.5rem;">
-            <button id="btnDownloadHtml" class="btn btn-secondary"><i class="fa-solid fa-download"></i> Tải file HTML</button>
-            <button id="btnPublish" class="btn btn-primary"><i class="fa-solid fa-cloud"></i> Đăng lên Cloudflare</button>
-          </div>
-        </div>
-
-        <!-- List container -->
-        <div id="questionsContainer"></div>
-      </section>
-    </main>
-  </div>
-
-  <!-- Modal: Fallback AI Confirmation -->
-  <div id="aiConfirmModal" class="modal-overlay" hidden>
-    <div class="modal-card">
-      <div class="modal-title" style="color: var(--warning);"><i class="fa-solid fa-triangle-exclamation"></i> Cảnh báo dữ liệu thô</div>
-      <p class="modal-desc">
-        Hệ thống không phát hiện cấu trúc trắc nghiệm rõ ràng (Câu hỏi, Phương án A/B/C/D, Đáp án).
-        <br><br>
-        Bạn có muốn sử dụng <b>Google Gemini AI</b> để tự động trích xuất thông tin và tạo thành một bài trắc nghiệm chuẩn DEC 10 câu không?
-      </p>
-      <div class="modal-actions">
-        <button id="btnAiCancel" class="btn btn-secondary">Hủy bỏ</button>
-        <button id="btnAiAccept" class="btn btn-primary"><i class="fa-solid fa-robot"></i> Phê duyệt dùng AI</button>
-      </div>
+      <footer class="dec-footer">Bản quyền thuộc về DEC - thầy Đức tiếng Anh - 0966939583</footer>
     </div>
   </div>
 
-  <!-- Modal: Publish Result -->
-  <div id="publishModal" class="modal-overlay" hidden>
-    <div class="modal-card">
-      <div class="modal-title" style="color: var(--success);"><i class="fa-solid fa-circle-check"></i> Đã xuất bản thành công!</div>
-      <p class="modal-desc">
-        Bài trắc nghiệm của bạn đã được host trực tiếp trên Cloudflare Edge:
-      </p>
-      <div style="margin-bottom: 1.25rem;">
-        <input type="text" id="publishedUrlInput" class="text-input" readonly style="width: 100%; font-weight: 600; color: var(--accent-blue);">
+  <!-- DMU Alert Popup: Xác nhận dùng AI cho văn bản thô -->
+  <div id="aiConfirmModal" class="dmu-alert-overlay" hidden>
+    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="aiConfirmTitle" aria-describedby="aiConfirmMessage" tabindex="-1">
+      <div class="dmu-alert-icon" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+      <div class="dmu-alert-copy">
+        <h2 id="aiConfirmTitle">Dữ liệu chưa chuẩn hóa</h2>
+        <p id="aiConfirmMessage">Không phát hiện cấu trúc câu hỏi trắc nghiệm chuẩn. Bạn có muốn dùng <b>Gemini AI</b> để sinh <span id="aiConfirmCount">20</span> câu hỏi kèm giải thích không?</p>
+        <p class="dmu-alert-note">Nếu số câu lớn hơn 20, hệ thống sẽ tự động chia từng batch 20 câu.</p>
       </div>
-      <div class="modal-actions">
-        <button id="btnCopyUrl" class="btn btn-secondary"><i class="fa-solid fa-copy"></i> Sao chép link</button>
-        <a id="btnOpenQuiz" href="#" target="_blank" class="btn btn-primary"><i class="fa-solid fa-arrow-up-right-from-square"></i> Mở bài làm ngay</a>
-        <button id="btnClosePublishModal" class="btn btn-secondary">Đóng</button>
+      <div class="dmu-alert-actions">
+        <button id="btnAiCancel" type="button" class="btn ghost">Hủy bỏ</button>
+        <button id="btnAiAccept" type="button" class="btn primary">Sinh đề bằng AI</button>
       </div>
-    </div>
+    </section>
   </div>
 
-  <!-- Modal: Settings -->
-  <div id="settingsModal" class="modal-overlay" hidden>
-    <div class="modal-card">
-      <div class="modal-title"><i class="fa-solid fa-gear"></i> Cài đặt QuickQuiz</div>
-      <div style="margin-bottom: 1.25rem;">
-        <label class="input-label">Gemini API Key cá nhân (tùy chọn)</label>
-        <input type="password" id="customApiKeyInput" class="text-input" style="width: 100%;" placeholder="Dán Gemini API Key của bạn vào đây...">
-        <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.4rem;">
-          Nếu để trống, hệ thống sẽ sử dụng Secret Key cấu hình sẵn trên Cloudflare. Key cá nhân chỉ lưu trong LocalStorage của bạn.
-        </p>
+  <!-- DMU Alert Popup: Hết Quota Server (429 / SERVER_QUOTA_EXCEEDED) -->
+  <div id="quotaAlertModal" class="dmu-alert-overlay" hidden>
+    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="quotaAlertTitle" aria-describedby="quotaAlertMessage" tabindex="-1">
+      <div class="dmu-alert-icon qq-alert-icon-danger" aria-hidden="true"><i class="fa-solid fa-key"></i></div>
+      <div class="dmu-alert-copy">
+        <h2 id="quotaAlertTitle">Hạn mức máy chủ đã hết</h2>
+        <p id="quotaAlertMessage">Hạn mức của máy chủ đã hết, bạn có thể tự nhập API key theo hướng dẫn:</p>
+        <ol class="qq-quota-steps">
+          <li>Truy cập <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio (aistudio.google.com/apikey)</a> và đăng nhập Google.</li>
+          <li>Bấm <b>Create API key</b> để tạo khóa miễn phí và sao chép chuỗi khóa.</li>
+          <li>Dán khóa vào ô bên dưới rồi bấm <b>Lưu &amp; Tiếp tục</b>.</li>
+        </ol>
+        <input type="password" id="quotaApiKeyInput" class="qq-modal-input" placeholder="Dán Gemini API Key (AIza...) vào đây..." autocomplete="off" />
+        <p class="qq-privacy-pledge">Ứng dụng sẽ KHÔNG thu thập API của bạn, hãy yên tâm khi sử dụng dịch vụ.</p>
       </div>
-      <div class="modal-actions">
-        <button id="btnSaveSettings" class="btn btn-primary">Lưu cài đặt</button>
-        <button id="btnCloseSettings" class="btn btn-secondary">Đóng</button>
+      <div class="dmu-alert-actions">
+        <button id="btnQuotaCancel" type="button" class="btn ghost">Đóng</button>
+        <button id="btnQuotaSave" type="button" class="btn primary">Lưu &amp; Tiếp tục</button>
       </div>
-    </div>
+    </section>
   </div>
 
-  <!-- Toast -->
-  <div id="toast" class="toast" style="display: none;"></div>
+  <!-- DMU Alert Popup: Cài đặt API Key -->
+  <div id="settingsModal" class="dmu-alert-overlay" hidden>
+    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" tabindex="-1">
+      <div class="dmu-alert-icon" aria-hidden="true"><i class="fa-solid fa-gear"></i></div>
+      <div class="dmu-alert-copy">
+        <h2 id="settingsTitle">Cài đặt Gemini API Key</h2>
+        <p class="dmu-alert-note">Nếu để trống, hệ thống dùng khóa mặc định của máy chủ. Khóa cá nhân chỉ lưu trong trình duyệt của bạn.</p>
+        <input type="password" id="customApiKeyInput" class="qq-modal-input" placeholder="Dán Gemini API Key của bạn vào đây..." autocomplete="off" />
+        <p class="qq-privacy-pledge">Ứng dụng sẽ KHÔNG thu thập API của bạn, hãy yên tâm khi sử dụng dịch vụ.</p>
+      </div>
+      <div class="dmu-alert-actions">
+        <button id="btnCloseSettings" type="button" class="btn ghost">Đóng</button>
+        <button id="btnSaveSettings" type="button" class="btn primary">Lưu cài đặt</button>
+      </div>
+    </section>
+  </div>
 
-  <!-- Vendor Scripts -->
-  <script src="./js/vendor/mammoth.browser.min.js"></script>
-  <script src="./js/vendor/xlsx.full.min.js"></script>
+  <!-- DMU Alert Popup: Chia sẻ Link (/q/:id) -->
+  <div id="publishModal" class="dmu-alert-overlay" hidden>
+    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="publishTitle" tabindex="-1">
+      <div class="dmu-alert-icon qq-alert-icon-success" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></div>
+      <div class="dmu-alert-copy">
+        <h2 id="publishTitle">Đã xuất bản thành công!</h2>
+        <p>Bài trắc nghiệm của bạn đã sẵn sàng chia sẻ qua link:</p>
+        <input type="text" id="publishedUrlInput" class="qq-modal-input" readonly />
+      </div>
+      <div class="dmu-alert-actions">
+        <button id="btnClosePublishModal" type="button" class="btn ghost">Đóng</button>
+        <button id="btnCopyUrl" type="button" class="btn secondary"><i class="fa-solid fa-copy" aria-hidden="true"></i> Sao chép</button>
+        <a id="btnOpenQuiz" href="#" target="_blank" rel="noopener noreferrer" class="btn primary">Mở bài làm</a>
+      </div>
+    </section>
+  </div>
 
-  <!-- App Main Script (ES Module) -->
+  <!-- Overlay: Làm bài ngay (trực tiếp trên web) -->
+  <div id="quizRunnerOverlay" class="qq-runner-overlay" hidden>
+    <div class="qq-runner-bar">
+      <span class="qq-runner-label"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Chế độ Làm bài trực tiếp — QuickQuiz by DEC</span>
+      <button type="button" id="btnCloseRunner" class="btn danger qq-mini-btn">
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i> Thoát bài làm
+      </button>
+    </div>
+    <iframe id="quizRunnerFrame" class="qq-runner-frame" title="Làm bài trắc nghiệm QuickQuiz by DEC"></iframe>
+  </div>
+
   <script type="module" src="./js/app.js"></script>
 </body>
+
 </html>

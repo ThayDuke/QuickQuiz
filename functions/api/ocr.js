@@ -1,36 +1,32 @@
+import { jsonResponse, resolveApiKey, callGeminiJson, sanitizeQuestionList } from '../_shared/gemini.js';
+
+const MAX_IMAGE_BASE64_LENGTH = 6 * 1024 * 1024; // ~4.5MB binary
+
 export async function onRequestPost({ request, env }) {
   try {
     const data = await request.json();
-    const { imageBase64, mimeType = 'image/jpeg', customApiKey } = data;
-    const apiKey = customApiKey || env.GEMINI_API_KEY;
+    const { imageBase64, mimeType = 'image/jpeg', customApiKey } = data || {};
+    const { apiKey, isUsingCustomKey } = resolveApiKey(customApiKey, env);
 
-    if (!apiKey) {
-      return new Response(JSON.stringify({
-        error: 'Chưa có Gemini API Key. Vui lòng cấu hình GEMINI_API_KEY trên Cloudflare hoặc nhập key trong mục Cài đặt trên giao diện.'
-      }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' }
-      });
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return jsonResponse({ error: 'Không nhận được dữ liệu hình ảnh.' }, 400);
     }
 
-    if (!imageBase64) {
-      return new Response(JSON.stringify({ error: 'Không nhận được dữ liệu hình ảnh.' }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' }
-      });
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
+    if (!cleanBase64 || cleanBase64.length > MAX_IMAGE_BASE64_LENGTH) {
+      return jsonResponse({ error: 'Dung lượng ảnh quá lớn (tối đa ~4.5MB sau nén).' }, 413);
     }
 
-    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+    const safeMime = /^image\/(jpeg|png|webp)$/i.test(mimeType) ? mimeType : 'image/jpeg';
 
     const promptText = `Bạn là chuyên gia OCR và số hóa đề thi trắc nghiệm theo chuẩn hệ thống DEC.
 Nhiệm vụ: Phân tích ảnh và bóc tách toàn bộ câu hỏi và đáp án thành JSON mảng đúng chuẩn DEC.
 
 # QUY TẮC BẮT BUỘC:
 1. CHỈ TRẢ VỀ DUY NHẤT 01 MẢNG JSON HỢP LỆ. Không thêm chữ nào khác ngoài JSON.
-2. Mỗi câu trắc nghiệm có đúng 4 đáp án (A, B, C, D).
-3. Đúng duy nhất 1 đáp án có thuộc tính "correct": true.
-4. Mọi đáp án đều phải có thuộc tính "explanation" (giải thích rõ ràng vì sao đúng hoặc vì sao sai). Nếu trong ảnh không có giải thích, bạn hãy tự suy luận viết giải thích ngắn gọn, dễ hiểu.
+2. Mỗi câu trắc nghiệm có từ 2 đến 4 đáp án (ưu tiên chuẩn 4 đáp án A, B, C, D như trong ảnh).
+3. Đúng duy nhất 1 đáp án có thuộc tính "correct": true (nếu ảnh chưa khoanh đáp án, hãy giải câu hỏi chính xác để đánh dấu "correct": true).
+4. Mọi đáp án đều phải có thuộc tính "explanation" (giải thích ngắn gọn vì sao đúng hoặc vì sao sai).
 5. Giữ nguyên tiếng Việt/tiếng Anh nguyên gốc có dấu chuẩn xác.
 
 CẤU TRÚC JSON:
@@ -46,61 +42,27 @@ CẤU TRÚC JSON:
   }
 ]`;
 
-    const body = {
-      contents: [
+    const result = await callGeminiJson({
+      apiKey,
+      isUsingCustomKey,
+      env,
+      parts: [
+        { text: promptText },
         {
-          parts: [
-            { text: promptText },
-            {
-              inlineData: {
-                mimeType: mimeType,
-                data: cleanBase64
-              }
-            }
-          ]
+          inlineData: {
+            mimeType: safeMime,
+            data: cleanBase64
+          }
         }
       ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json'
-      }
-    };
-
-    const res = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      temperature: 0.1
     });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      return new Response(JSON.stringify({ error: `Lỗi Gemini Vision API: ${errText}` }), {
-        status: res.status,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' }
-      });
-    }
+    if (result.errorResponse) return result.errorResponse;
 
-    const geminiData = await res.json();
-    const rawContent = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-
-    let parsedQuestions = [];
-    try {
-      const cleaned = rawContent.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
-      parsedQuestions = JSON.parse(cleaned);
-    } catch {
-      return new Response(JSON.stringify({ error: 'AI trả về dữ liệu không đúng cú pháp JSON.', raw: rawContent }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' }
-      });
-    }
-
-    return new Response(JSON.stringify({ success: true, questions: parsedQuestions }), {
-      headers: { 'Content-Type': 'application/json; charset=utf-8' }
-    });
+    const questions = sanitizeQuestionList(result.data);
+    return jsonResponse({ success: true, questions });
   } catch (err) {
-    return new Response(JSON.stringify({ error: err.message || 'Lỗi server OCR.' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' }
-    });
+    return jsonResponse({ error: err.message || 'Lỗi server OCR.' }, 500);
   }
 }
