@@ -129,8 +129,46 @@
       <div class="dmu-alert-icon" aria-hidden="true"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
       <div class="dmu-alert-copy">
         <h2 id="aiConfirmTitle">Dữ liệu chưa chuẩn hóa</h2>
-        <p id="aiConfirmMessage">Không phát hiện cấu trúc câu hỏi trắc nghiệm chuẩn. Bạn có muốn dùng <b>Gemini AI</b> để sinh <span id="aiConfirmCount">20</span> câu hỏi kèm giải thích không?</p>
-        <p class="dmu-alert-note">Nếu số câu lớn hơn 10, hệ thống sẽ tự động chia từng batch 10 câu.</p>
+        <p id="aiConfirmMessage">Không phát hiện cấu trúc câu hỏi trắc nghiệm chuẩn. Bạn có thể chỉnh nhanh cấu hình bên dưới rồi bấm <b>Sinh đề bằng AI</b> để tạo câu hỏi kèm giải thích.</p>
+        <div class="qq-modal-config">
+          <div class="qq-modal-config-row">
+            <label class="qq-modal-config-label" for="aiConfirmQuestionInput">Số câu hỏi:</label>
+            <div class="qq-modal-config-controls">
+              <div class="qq-stepper" data-target="aiConfirmQuestionInput">
+                <input id="aiConfirmQuestionInput" type="text" inputmode="numeric" maxlength="3" value="20" class="qq-stepper-input" aria-label="Số câu hỏi AI sẽ sinh" />
+                <div class="qq-stepper-arrows">
+                  <button type="button" class="qq-step-btn" data-step="5" aria-label="Tăng 5 câu">▲</button>
+                  <button type="button" class="qq-step-btn" data-step="-5" aria-label="Giảm 5 câu">▼</button>
+                </div>
+              </div>
+              <div class="qq-preset-chips" role="group" aria-label="Chọn nhanh số câu hỏi">
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmQuestionInput" data-value="10">10</button>
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmQuestionInput" data-value="15">15</button>
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmQuestionInput" data-value="20">20</button>
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmQuestionInput" data-value="30">30</button>
+              </div>
+            </div>
+          </div>
+          <div class="qq-modal-config-row">
+            <label class="qq-modal-config-label" for="aiConfirmTimeInput">Thời gian (phút):</label>
+            <div class="qq-modal-config-controls">
+              <div class="qq-stepper" data-target="aiConfirmTimeInput">
+                <input id="aiConfirmTimeInput" type="text" inputmode="numeric" maxlength="3" value="20" class="qq-stepper-input" aria-label="Thời gian làm bài (phút)" />
+                <div class="qq-stepper-arrows">
+                  <button type="button" class="qq-step-btn" data-step="5" aria-label="Tăng 5 phút">▲</button>
+                  <button type="button" class="qq-step-btn" data-step="-5" aria-label="Giảm 5 phút">▼</button>
+                </div>
+              </div>
+              <div class="qq-preset-chips" role="group" aria-label="Chọn nhanh thời gian làm bài">
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmTimeInput" data-value="10">10p</button>
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmTimeInput" data-value="15">15p</button>
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmTimeInput" data-value="20">20p</button>
+                <button type="button" class="qq-preset-btn" data-target="aiConfirmTimeInput" data-value="0">Không giới hạn</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p id="aiConfirmBatchNote" class="dmu-alert-note">Nếu số câu lớn hơn 10, hệ thống sẽ tự động chia từng batch 10 câu.</p>
       </div>
       <div class="dmu-alert-actions">
         <button id="btnAiCancel" type="button" class="btn ghost">Hủy bỏ</button>

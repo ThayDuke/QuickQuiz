@@ -61,7 +61,9 @@ const btnDownloadHtml = document.getElementById('btnDownloadHtml');
 
 // Modals & Overlays
 const aiConfirmModal = document.getElementById('aiConfirmModal');
-const aiConfirmCount = document.getElementById('aiConfirmCount');
+const aiConfirmQuestionInput = document.getElementById('aiConfirmQuestionInput');
+const aiConfirmTimeInput = document.getElementById('aiConfirmTimeInput');
+const aiConfirmBatchNote = document.getElementById('aiConfirmBatchNote');
 const btnAiAccept = document.getElementById('btnAiAccept');
 const btnAiCancel = document.getElementById('btnAiCancel');
 
@@ -134,19 +136,73 @@ function getTimeLimitMinutes() {
   return clampTimeLimit(timeLimitInput?.value ?? 20);
 }
 
+function isTimeStepperInput(input) {
+  return input === timeLimitInput || input === aiConfirmTimeInput;
+}
+
+function isModalStepperInput(input) {
+  return input === aiConfirmQuestionInput || input === aiConfirmTimeInput;
+}
+
+function clampStepperInputValue(input, rawValue) {
+  return isTimeStepperInput(input)
+    ? clampTimeLimit(rawValue)
+    : clampQuestionCount(rawValue);
+}
+
+function updateAiConfirmModalState() {
+  const count = clampQuestionCount(aiConfirmQuestionInput?.value ?? getQuestionCount());
+  const time = clampTimeLimit(aiConfirmTimeInput?.value ?? getTimeLimitMinutes());
+
+  if (aiConfirmBatchNote) {
+    if (count <= 10) {
+      aiConfirmBatchNote.textContent = `Dự kiến gọi AI 1 lượt cho ${count} câu (tối đa 10 câu/batch).`;
+    } else {
+      const batches = Math.ceil(count / 10);
+      aiConfirmBatchNote.textContent = `Chọn ${count} câu: hệ thống sẽ tự động chia ${batches} batch (tối đa 10 câu/batch).`;
+    }
+  }
+
+  document.querySelectorAll('.qq-preset-btn').forEach((btn) => {
+    const targetId = btn.dataset.target;
+    const val = Number(btn.dataset.value);
+    const activeVal = targetId === 'aiConfirmTimeInput' ? time : count;
+    btn.classList.toggle('is-active', val === activeVal);
+  });
+}
+
+function openAiConfirmModal() {
+  if (aiConfirmQuestionInput) aiConfirmQuestionInput.value = String(getQuestionCount());
+  if (aiConfirmTimeInput) aiConfirmTimeInput.value = String(getTimeLimitMinutes());
+  updateAiConfirmModalState();
+  if (aiConfirmModal) aiConfirmModal.hidden = false;
+}
+
 function initSteppers() {
-  [questionCountInput, timeLimitInput].forEach((input) => {
+  const stepperInputs = [
+    questionCountInput,
+    timeLimitInput,
+    aiConfirmQuestionInput,
+    aiConfirmTimeInput
+  ];
+
+  stepperInputs.forEach((input) => {
     if (!input) return;
     input.addEventListener('input', () => {
       input.value = input.value.replace(/\D/g, '').slice(0, 3);
-      scheduleDraftSave();
+      if (isModalStepperInput(input)) {
+        updateAiConfirmModalState();
+      } else {
+        scheduleDraftSave();
+      }
     });
     input.addEventListener('blur', () => {
-      const clamped = input === timeLimitInput
-        ? clampTimeLimit(input.value)
-        : clampQuestionCount(input.value);
-      input.value = String(clamped);
-      scheduleDraftSave();
+      input.value = String(clampStepperInputValue(input, input.value));
+      if (isModalStepperInput(input)) {
+        updateAiConfirmModalState();
+      } else {
+        scheduleDraftSave();
+      }
     });
   });
 
@@ -158,13 +214,27 @@ function initSteppers() {
       if (!input) return;
       const delta = Number(btn.dataset.step) || 0;
       const current = parseInt(input.value, 10);
-      const isTime = input === timeLimitInput;
+      const isTime = isTimeStepperInput(input);
       const min = isTime ? TIME_MIN : QUESTION_MIN;
       const max = isTime ? TIME_MAX : QUESTION_MAX;
       const base = Number.isFinite(current) ? current : 20;
       const next = Math.min(max, Math.max(min, base + delta));
       input.value = String(next);
-      scheduleDraftSave();
+      if (isModalStepperInput(input)) {
+        updateAiConfirmModalState();
+      } else {
+        scheduleDraftSave();
+      }
+    });
+  });
+
+  document.querySelectorAll('.qq-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.target;
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      input.value = String(clampStepperInputValue(input, btn.dataset.value));
+      updateAiConfirmModalState();
     });
   });
 }
@@ -328,8 +398,13 @@ function initEventListeners() {
   btnAiTopUp?.addEventListener('click', handleAiTopUp);
 
   btnAiAccept?.addEventListener('click', () => {
+    const nextCount = clampQuestionCount(aiConfirmQuestionInput?.value ?? getQuestionCount());
+    const nextTime = clampTimeLimit(aiConfirmTimeInput?.value ?? getTimeLimitMinutes());
+    if (questionCountInput) questionCountInput.value = String(nextCount);
+    if (timeLimitInput) timeLimitInput.value = String(nextTime);
+    saveDraftNow();
     aiConfirmModal.hidden = true;
-    generateQuestionsWithAi(getQuestionCount(), false);
+    generateQuestionsWithAi(nextCount, false);
   });
   btnAiCancel?.addEventListener('click', () => {
     aiConfirmModal.hidden = true;
@@ -636,8 +711,7 @@ function handleScan(overrideSourceText = null) {
   if (result.hasStructure && result.questions.length > 0) {
     applyNormalizedBank(result.questions, 'Dữ liệu chuẩn hóa');
   } else {
-    if (aiConfirmCount) aiConfirmCount.textContent = String(getQuestionCount());
-    aiConfirmModal.hidden = false;
+    openAiConfirmModal();
   }
 }
 

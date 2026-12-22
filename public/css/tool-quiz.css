@@ -101,7 +101,7 @@ body[data-theme="elegant"] .config-label {
 }
 
 .dmu-alert {
-  width: min(100%, 460px);
+  width: min(100%, 510px);
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 14px;
@@ -144,6 +144,65 @@ body[data-theme="elegant"] .config-label {
 .dmu-alert-copy .dmu-alert-note {
   color: var(--muted-text);
   font-size: 0.9rem;
+}
+
+.qq-modal-config {
+  margin-top: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface-neutral-soft);
+  border: 1px solid var(--border-main);
+  border-radius: var(--radius-md);
+}
+
+.qq-modal-config-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qq-modal-config-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--heading-text);
+}
+
+.qq-modal-config-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.qq-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qq-preset-btn {
+  border: 1px solid var(--border-main);
+  background: var(--surface-white);
+  color: var(--text-color);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.qq-preset-btn:hover {
+  border-color: var(--primary-pink);
+  color: var(--primary-pink);
+}
+
+.qq-preset-btn.is-active {
+  background: var(--primary-pink);
+  border-color: var(--primary-pink);
+  color: #fff;
 }
 
 .dmu-alert-actions {
