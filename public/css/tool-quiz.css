@@ -488,6 +488,17 @@ body {
   font-weight: 700;
 }
 
+.qq-warn-badge {
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border, #f59e0b);
+  background: var(--warn-bg, #fffbeb);
+  color: var(--warn-text, #92400e);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
 .qq-options-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

@@ -3,11 +3,33 @@ import { jsonResponse, sanitizeQuestionList } from '../_shared/gemini.js';
 const MAX_PUBLISH_BYTES = 512 * 1024; // 512KB JSON (~300+ câu hỏi đầy đủ giải thích)
 const MAX_QUESTIONS = 300;
 const KV_TTL_SECONDS = 365 * 24 * 60 * 60; // 365 ngày
+const PUBLISH_RATE_WINDOW_SEC = 600; // 10 phút
+const PUBLISH_RATE_MAX_REQUESTS = 20;
+const MAX_SLUG_ATTEMPTS = 5;
 
 function generateSlug() {
   const array = new Uint8Array(6);
   crypto.getRandomValues(array);
   return Array.from(array, (byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 8);
+}
+
+async function checkPublishRateLimit(request, env) {
+  const ip = (request.headers.get('CF-Connecting-IP') || '').trim();
+  if (!ip || !env.QUIZ_KV) return null;
+
+  const bucket = Math.floor(Date.now() / (PUBLISH_RATE_WINDOW_SEC * 1000));
+  const rateKey = `ratelimit:publish:${ip}:${bucket}`;
+  const current = Number(await env.QUIZ_KV.get(rateKey)) || 0;
+  if (current >= PUBLISH_RATE_MAX_REQUESTS) {
+    return jsonResponse({
+      error: 'Bạn đã xuất bản quá nhiều bài thi trong thời gian ngắn. Vui lòng thử lại sau ít phút.'
+    }, 429);
+  }
+
+  await env.QUIZ_KV.put(rateKey, String(current + 1), {
+    expirationTtl: PUBLISH_RATE_WINDOW_SEC + 60
+  });
+  return null;
 }
 
 export async function onRequestPost({ request, env }) {
@@ -17,6 +39,9 @@ export async function onRequestPost({ request, env }) {
         error: 'Chưa cấu hình Cloudflare KV namespace QUIZ_KV. Vui lòng liên kết KV trong Cloudflare Pages Settings.'
       }, 500);
     }
+
+    const rateLimitErr = await checkPublishRateLimit(request, env);
+    if (rateLimitErr) return rateLimitErr;
 
     const rawBody = await request.text();
     if (!rawBody || rawBody.length > MAX_PUBLISH_BYTES) {
@@ -50,10 +75,17 @@ export async function onRequestPost({ request, env }) {
     const cleanTitle = String(title || 'DEC Quiz').trim().slice(0, 160) || 'DEC Quiz';
     const safeTimeLimit = Math.max(0, Math.min(999, Math.round(Number(timeLimitMinutes) || 0)));
 
-    let slug = generateSlug();
-    const existing = await env.QUIZ_KV.get(slug);
-    if (existing !== null) {
-      slug = generateSlug();
+    let slug = null;
+    for (let attempt = 0; attempt < MAX_SLUG_ATTEMPTS; attempt++) {
+      const candidate = generateSlug();
+      const existing = await env.QUIZ_KV.get(candidate);
+      if (existing === null) {
+        slug = candidate;
+        break;
+      }
+    }
+    if (!slug) {
+      return jsonResponse({ error: 'Hệ thống đang bận khi cấp mã bài thi. Vui lòng thử lại.' }, 503);
     }
 
     const createdAt = new Date().toISOString();

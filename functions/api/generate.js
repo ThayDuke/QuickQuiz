@@ -1,5 +1,7 @@
 import { jsonResponse, resolveApiKey, callGeminiJson, sanitizeQuestionList } from '../_shared/gemini.js';
 
+const MAX_GENERATE_INPUT_CHARS = 15000;
+
 export async function onRequestPost({ request, env }) {
   try {
     const data = await request.json();
@@ -12,7 +14,7 @@ export async function onRequestPost({ request, env }) {
     }
 
     const avoidDupNote = Array.isArray(existingQuestions) && existingQuestions.length > 0
-      ? `\n- KHÔNG trùng lặp với các câu hỏi đã có sau đây:\n${existingQuestions.slice(-30).map((q, idx) => `  ${idx + 1}. ${String(q || '').slice(0, 180)}`).join('\n')}\n`
+      ? `\n- KHÔNG trùng lặp với các câu hỏi đã có sau đây:\n${existingQuestions.slice(-60).map((q, idx) => `  ${idx + 1}. ${String(q || '').slice(0, 120)}`).join('\n')}\n`
       : '';
 
     const promptText = `Bạn là Question Bank Generator chuyên nghiệp theo chuẩn hệ thống DEC (Tiếng Anh thầy Đức).
@@ -40,7 +42,7 @@ CẤU TRÚC JSON:
 ]
 
 VĂN BẢN NGUỒN CỦA NGƯỜI DÙNG:
-${text.slice(0, 15000)}`;
+${text.slice(0, MAX_GENERATE_INPUT_CHARS)}`;
 
     const result = await callGeminiJson({
       apiKey,
@@ -57,7 +59,12 @@ ${text.slice(0, 15000)}`;
       return jsonResponse({ error: 'AI không sinh được câu hỏi hợp lệ có đáp án đúng từ văn bản này.' }, 422);
     }
 
-    return jsonResponse({ success: true, questions });
+    return jsonResponse({
+      success: true,
+      questions,
+      truncatedInput: text.length > MAX_GENERATE_INPUT_CHARS,
+      sourceCharsUsed: Math.min(text.length, MAX_GENERATE_INPUT_CHARS)
+    });
   } catch (err) {
     return jsonResponse({ error: err.message || 'Lỗi server sinh câu hỏi AI.' }, 500);
   }

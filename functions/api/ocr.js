@@ -1,6 +1,6 @@
 import { jsonResponse, resolveApiKey, callGeminiJson, sanitizeQuestionList } from '../_shared/gemini.js';
 
-const MAX_IMAGE_BASE64_LENGTH = 6 * 1024 * 1024; // ~4.5MB binary
+const MAX_OCR_BASE64_LENGTH = 14 * 1024 * 1024; // ~10MB binary (ảnh nén hoặc PDF)
 
 export async function onRequestPost({ request, env }) {
   try {
@@ -9,18 +9,20 @@ export async function onRequestPost({ request, env }) {
     const { apiKey, isUsingCustomKey } = resolveApiKey(customApiKey, env);
 
     if (!imageBase64 || typeof imageBase64 !== 'string') {
-      return jsonResponse({ error: 'Không nhận được dữ liệu hình ảnh.' }, 400);
+      return jsonResponse({ error: 'Không nhận được dữ liệu tệp để bóc tách.' }, 400);
     }
 
-    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
-    if (!cleanBase64 || cleanBase64.length > MAX_IMAGE_BASE64_LENGTH) {
-      return jsonResponse({ error: 'Dung lượng ảnh quá lớn (tối đa ~4.5MB sau nén).' }, 413);
+    const cleanBase64 = imageBase64.replace(/^data:[a-zA-Z0-9.+/-]+;base64,/, '').trim();
+    if (!cleanBase64 || cleanBase64.length > MAX_OCR_BASE64_LENGTH) {
+      return jsonResponse({ error: 'Dung lượng tệp quá lớn (tối đa ~10MB).' }, 413);
     }
 
-    const safeMime = /^image\/(jpeg|png|webp)$/i.test(mimeType) ? mimeType : 'image/jpeg';
+    const safeMime = /^(?:image\/(?:jpeg|png|webp)|application\/pdf)$/i.test(mimeType)
+      ? mimeType.toLowerCase()
+      : 'image/jpeg';
 
     const promptText = `Bạn là chuyên gia OCR và số hóa đề thi trắc nghiệm theo chuẩn hệ thống DEC.
-Nhiệm vụ: Phân tích ảnh và bóc tách toàn bộ câu hỏi và đáp án thành JSON mảng đúng chuẩn DEC.
+Nhiệm vụ: Phân tích tài liệu (ảnh hoặc PDF) và bóc tách toàn bộ câu hỏi và đáp án thành JSON mảng đúng chuẩn DEC.
 
 # QUY TẮC BẮT BUỘC:
 1. CHỈ TRẢ VỀ DUY NHẤT 01 MẢNG JSON HỢP LỆ. Không thêm chữ nào khác ngoài JSON.

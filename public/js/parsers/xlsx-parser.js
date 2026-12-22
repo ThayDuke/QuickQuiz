@@ -37,8 +37,10 @@ function ensureXlsxLoaded() {
 
 export async function parseXlsxFile(file) {
   const XLSX = await ensureXlsxLoaded();
-  const arrayBuffer = await file.arrayBuffer();
-  const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+  const isCsv = file.name.toLowerCase().endsWith('.csv');
+  const workbook = isCsv
+    ? XLSX.read(await file.text(), { type: 'string' })
+    : XLSX.read(await file.arrayBuffer(), { type: 'array' });
 
   const sheets = (workbook.SheetNames || []).map((name) => {
     const worksheet = workbook.Sheets[name];

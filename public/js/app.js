@@ -7,17 +7,22 @@ import {
   scanQuestionsFromExcelSheets,
   extractQuestionsBySchema,
   isQuestionAnswered,
-  countMissingAnswers
+  countMissingAnswers,
+  validateQuestionBank,
+  splitTextIntoAiChunks,
+  buildRepresentativeAiExcerpt
 } from './scanner/rule-scanner.js';
 import { buildStandaloneQuizHtml, escapeHtml } from './generator/qtemp-builder.js';
 
 const STORAGE_KEY_API = 'qq_gemini_key';
 const STORAGE_KEY_DRAFT = 'qq_draft_v1';
-const QUESTION_MIN = 5;
+const QUESTION_MIN = 1;
 const QUESTION_MAX = 100;
 const TIME_MIN = 0; // 0 = không giới hạn thời gian
 const TIME_MAX = 180;
-const AI_BATCH_SIZE = 20;
+const AI_BATCH_SIZE = 10;
+const AI_MAX_INPUT_CHARS = 15000;
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 const MAX_DRAFT_RAW_CHARS = 180000;
 
 let fullBankQuestions = [];
@@ -115,7 +120,7 @@ function clampQuestionCount(raw) {
 
 function clampTimeLimit(raw) {
   const digits = String(raw ?? '').replace(/\D/g, '');
-  if (digits === '') return 20;
+  if (digits === '') return TIME_MIN;
   const num = parseInt(digits, 10);
   if (!Number.isFinite(num) || num <= TIME_MIN) return TIME_MIN;
   return Math.min(TIME_MAX, num);
@@ -179,7 +184,8 @@ function saveDraftNow() {
       timeLimit: getTimeLimitMinutes(),
       rawText: rawText.length <= MAX_DRAFT_RAW_CHARS ? rawText : '',
       currentBranch,
-      currentQuestions
+      currentQuestions,
+      fullBankQuestions
     };
     localStorage.setItem(STORAGE_KEY_DRAFT, JSON.stringify(payload));
   } catch {
@@ -216,7 +222,9 @@ function restoreDraft() {
     if (Array.isArray(draft.currentQuestions) && draft.currentQuestions.length > 0) {
       currentBranch = draft.currentBranch === 'ai' ? 'ai' : 'normalized';
       currentQuestions = draft.currentQuestions;
-      fullBankQuestions = [...draft.currentQuestions];
+      fullBankQuestions = Array.isArray(draft.fullBankQuestions) && draft.fullBankQuestions.length >= draft.currentQuestions.length
+        ? draft.fullBankQuestions
+        : [...draft.currentQuestions];
       updatePreviewStatusHeader('Bản nháp đã lưu');
       renderQuestionsPreview({ scroll: false });
       setStatus(`Đã khôi phục bản nháp (${currentQuestions.length} câu hỏi).`, 'info');
@@ -296,7 +304,7 @@ function initEventListeners() {
   importBankBtn?.addEventListener('click', () => fileInput.click());
   fileInput?.addEventListener('change', (e) => {
     if (e.target.files?.length) {
-      handleFile(e.target.files[0]);
+      handleFiles(e.target.files);
       fileInput.value = '';
     }
   });
@@ -310,12 +318,12 @@ function initEventListeners() {
     e.preventDefault();
     rawInput.classList.remove('dragover');
     if (e.dataTransfer.files?.length) {
-      handleFile(e.dataTransfer.files[0]);
+      handleFiles(e.dataTransfer.files);
     }
   });
 
   // Branch triggers
-  btnScan?.addEventListener('click', handleScan);
+  btnScan?.addEventListener('click', () => handleScan());
   btnAiGenerate?.addEventListener('click', () => generateQuestionsWithAi(getQuestionCount(), false));
   btnAiTopUp?.addEventListener('click', handleAiTopUp);
 
@@ -352,6 +360,29 @@ function initEventListeners() {
   });
 }
 
+function isImageFile(file) {
+  const name = (file?.name || '').toLowerCase();
+  return /\.(png|jpe?g|webp)$/.test(name);
+}
+
+async function handleFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+  if (files.length === 1) {
+    await handleFile(files[0]);
+    return;
+  }
+
+  const imageFiles = files.filter(isImageFile);
+  if (imageFiles.length === files.length) {
+    await handleMultipleImagesOcr(imageFiles);
+    return;
+  }
+
+  setStatus(`Hiện chỉ hỗ trợ gộp nhiều file ảnh cùng lúc; đang xử lý file đầu tiên: ${files[0].name}...`, 'warning');
+  await handleFile(files[0]);
+}
+
 async function handleFile(file) {
   setStatus(`Đang đọc file ${file.name}...`, 'info');
   const name = file.name.toLowerCase();
@@ -364,11 +395,13 @@ async function handleFile(file) {
   try {
     if (name.endsWith('.docx')) {
       setBusyState(true);
-      const text = await parseDocxFile(file).finally(() => setBusyState(false));
+      const parsedDocx = await parseDocxFile(file).finally(() => setBusyState(false));
+      const text = typeof parsedDocx === 'string' ? parsedDocx : parsedDocx.text;
+      const markedText = typeof parsedDocx === 'string' ? parsedDocx : parsedDocx.markedText;
       rawInput.value = text;
       setStatus('Đã bóc tách văn bản từ Word. Đang phân tích...', 'info');
-      handleScan();
-    } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
+      handleScan(markedText);
+    } else if (name.endsWith('.xlsx') || name.endsWith('.xls') || name.endsWith('.csv')) {
       setBusyState(true);
       const { rows, text, sheets } = await parseXlsxFile(file).finally(() => setBusyState(false));
       const sheetList = sheets && sheets.length ? sheets : [{ name: 'Sheet1', rows }];
@@ -378,9 +411,10 @@ async function handleFile(file) {
         : text;
 
       if (res.hasStructure && res.questions.length > 0) {
+        const formatLabel = name.endsWith('.csv') ? 'CSV' : 'Excel';
         const label = res.skippedCount > 0
-          ? `Excel (bỏ qua ${res.skippedCount} dòng thiếu/sai đáp án)`
-          : 'Excel';
+          ? `${formatLabel} (bỏ qua ${res.skippedCount} dòng thiếu/sai đáp án)`
+          : formatLabel;
         applyNormalizedBank(res.questions, label);
         if (res.skippedCount > 0) {
           setStatus(`Đã nhận diện ${res.questions.length} câu hợp lệ (bỏ qua ${res.skippedCount} dòng thiếu hoặc sai đáp án).`, 'warning');
@@ -394,7 +428,9 @@ async function handleFile(file) {
       const text = await readFileAsText(file);
       rawInput.value = text;
       handleScan();
-    } else if (name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.webp')) {
+    } else if (name.endsWith('.pdf')) {
+      await handlePdfOcr(file);
+    } else if (isImageFile(file)) {
       await handleImageOcr(file);
     } else {
       setStatus('Định dạng file không được hỗ trợ.', 'error');
@@ -463,12 +499,93 @@ async function handleExcelLlmMapping(excelScanResult) {
 }
 
 async function handleImageOcr(file) {
-  setStatus('Đang nén tối ưu hình ảnh trên trình duyệt...', 'info');
-  const { dataUrl, mimeType } = await prepareImageForOcr(file);
+  await handleMultipleImagesOcr([file]);
+}
 
-  const runOcr = async () => {
+async function handleMultipleImagesOcr(files) {
+  if (!files || files.length === 0) return;
+
+  if (!quizTitle.value || quizTitle.value === 'Bài trắc nghiệm - DEC') {
+    quizTitle.value = files[0].name.replace(/\.[^/.]+$/, '');
+  }
+
+  const collected = [];
+  let imgIdx = 0;
+
+  const runBatchOcr = async () => {
     const controller = beginAbortableTask();
-    setStatus('Đang gửi ảnh đã tối ưu lên Gemini Vision để bóc tách câu hỏi...', 'info');
+    try {
+      while (imgIdx < files.length) {
+        const file = files[imgIdx];
+        setStatus(`Đang nén và bóc tách ảnh ${imgIdx + 1}/${files.length} (${file.name})...`, 'info');
+        const { dataUrl, mimeType } = await prepareImageForOcr(file);
+
+        const res = await fetch('/api/ocr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: dataUrl,
+            mimeType,
+            customApiKey: getCustomApiKey()
+          })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (handleQuotaErrorIfNeeded(res.status, data, runBatchOcr)) return;
+
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `Lỗi xử lý OCR ở ảnh ${file.name}.`);
+        }
+
+        if (Array.isArray(data.questions) && data.questions.length > 0) {
+          collected.push(...data.questions);
+          rawInput.value = JSON.stringify(collected, null, 2);
+          applyNormalizedBank(collected, files.length > 1 ? `Gemini Vision OCR (${imgIdx + 1}/${files.length} ảnh)` : 'Gemini Vision OCR');
+        }
+        imgIdx += 1;
+      }
+
+      if (collected.length === 0) {
+        setStatus('Không tìm thấy câu hỏi trắc nghiệm trong ảnh đã chọn.', 'error');
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        const note = collected.length > 0 ? ` Đã giữ lại ${collected.length} câu đã bóc tách.` : '';
+        setStatus(`Đã dừng xử lý OCR hình ảnh.${note}`, 'warning');
+        return;
+      }
+      const savedNote = collected.length > 0 ? ` (đã giữ lại ${collected.length} câu từ các ảnh trước)` : '';
+      setStatus(`${err.message || 'Lỗi OCR.'}${savedNote}`, 'error');
+    } finally {
+      endAbortableTask(controller);
+    }
+  };
+
+  await runBatchOcr();
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(e.target?.result || '');
+    reader.onerror = () => reject(new Error('Không thể đọc dữ liệu file PDF.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handlePdfOcr(file) {
+  if (file.size > MAX_PDF_BYTES) {
+    setStatus('File PDF vượt quá giới hạn 10MB. Vui lòng tách bớt trang hoặc chụp ảnh đề.', 'error');
+    return;
+  }
+
+  setStatus(`Đang đọc file PDF ${file.name}...`, 'info');
+  const dataUrl = await readFileAsDataUrl(file);
+
+  const runPdfOcr = async () => {
+    const controller = beginAbortableTask();
+    setStatus('Đang gửi PDF lên Gemini AI để bóc tách câu hỏi...', 'info');
     try {
       const res = await fetch('/api/ocr', {
         method: 'POST',
@@ -476,39 +593,40 @@ async function handleImageOcr(file) {
         signal: controller.signal,
         body: JSON.stringify({
           imageBase64: dataUrl,
-          mimeType,
+          mimeType: 'application/pdf',
           customApiKey: getCustomApiKey()
         })
       });
       const data = await res.json().catch(() => ({}));
-      if (handleQuotaErrorIfNeeded(res.status, data, runOcr)) return;
+      if (handleQuotaErrorIfNeeded(res.status, data, runPdfOcr)) return;
 
       if (!res.ok || data.error) {
-        throw new Error(data.error || 'Lỗi xử lý OCR.');
+        throw new Error(data.error || 'Lỗi xử lý bóc tách PDF.');
       }
 
       if (Array.isArray(data.questions) && data.questions.length > 0) {
         rawInput.value = JSON.stringify(data.questions, null, 2);
-        applyNormalizedBank(data.questions, 'Gemini Vision OCR');
+        applyNormalizedBank(data.questions, 'Gemini PDF OCR');
       } else {
-        setStatus('Không tìm thấy câu hỏi trắc nghiệm trong ảnh.', 'error');
+        setStatus('Không tìm thấy câu hỏi trắc nghiệm trong file PDF.', 'error');
       }
     } catch (err) {
       if (err.name === 'AbortError') {
-        setStatus('Đã dừng xử lý OCR hình ảnh.', 'warning');
+        setStatus('Đã dừng xử lý file PDF.', 'warning');
         return;
       }
-      setStatus(err.message || 'Lỗi OCR.', 'error');
+      setStatus(err.message || 'Lỗi bóc tách PDF.', 'error');
     } finally {
       endAbortableTask(controller);
     }
   };
 
-  await runOcr();
+  await runPdfOcr();
 }
 
-function handleScan() {
-  const text = rawInput.value.trim();
+function handleScan(overrideSourceText = null) {
+  const sourceText = typeof overrideSourceText === 'string' ? overrideSourceText : rawInput.value;
+  const text = sourceText.trim();
   if (!text) {
     setStatus('Vui lòng nhập dữ liệu hoặc tải file trước khi tạo đề.', 'error');
     return;
@@ -543,6 +661,7 @@ function applyNormalizedBank(questions, sourceLabel) {
 function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
   const targetN = getQuestionCount();
   const missingCount = countMissingAnswers(currentQuestions);
+  const validation = validateQuestionBank(currentQuestions);
 
   if (currentBranch === 'normalized' && currentQuestions.length < targetN) {
     btnAiTopUp.hidden = false;
@@ -551,19 +670,28 @@ function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
     btnAiTopUp.hidden = true;
   }
 
+  const warnNote = validation.affectedCount > 0
+    ? ` ⚠️ ${validation.affectedCount} câu có cảnh báo logic (xem thẻ bên dưới).`
+    : '';
+
   const missingNote = missingCount > 0
     ? ` ⚠️ Còn ${missingCount} câu chưa rõ đáp án đúng — hãy bấm trực tiếp vào phương án đúng bên dưới.`
     : ' Bấm vào phương án bất kỳ để đổi đáp án đúng hoặc bấm Sửa/Xóa.';
 
   if (fullBankQuestions.length > currentQuestions.length) {
-    previewSubtitle.textContent = `${sourceLabel}: Lấy ngẫu nhiên ${currentQuestions.length}/${fullBankQuestions.length} câu.${missingNote}`;
+    previewSubtitle.textContent = `${sourceLabel}: Lấy ngẫu nhiên ${currentQuestions.length}/${fullBankQuestions.length} câu.${missingNote}${warnNote}`;
   } else {
-    previewSubtitle.textContent = `${sourceLabel}: ${currentQuestions.length} câu hỏi.${missingNote}`;
+    previewSubtitle.textContent = `${sourceLabel}: ${currentQuestions.length} câu hỏi.${missingNote}${warnNote}`;
   }
 
   if (missingCount > 0) {
     setStatus(
       `Đã nhận diện ${currentQuestions.length} câu, nhưng còn ${missingCount} câu thiếu đáp án đúng. Vui lòng bấm chọn đáp án đúng trên thẻ câu hỏi!`,
+      'warning'
+    );
+  } else if (validation.affectedCount > 0) {
+    setStatus(
+      `Đã nhận diện ${currentQuestions.length} câu (có ${validation.affectedCount} câu cần lưu ý về logic/trùng lặp).`,
       'warning'
     );
   } else if (currentBranch === 'normalized' && currentQuestions.length < targetN) {
@@ -603,6 +731,8 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
   const baseCount = isTopUp ? currentQuestions.length : 0;
   const totalGoal = baseCount + needed;
   const collected = isTopUp ? [...currentQuestions] : [];
+  const textChunks = splitTextIntoAiChunks(text, AI_MAX_INPUT_CHARS);
+  const isLongText = textChunks.length > 1;
   let batchIdx = 0;
 
   const commitCollectedProgress = (subtitleText) => {
@@ -621,8 +751,17 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
     try {
       while (batchIdx < batches.length) {
         const batchCount = batches[batchIdx];
+        const batchText = !isLongText
+          ? text
+          : (batches.length > 1
+            ? textChunks[batchIdx % textChunks.length]
+            : buildRepresentativeAiExcerpt(text, AI_MAX_INPUT_CHARS));
+        const chunkNote = isLongText && batches.length > 1
+          ? ` [Phần ${(batchIdx % textChunks.length) + 1}/${textChunks.length}]`
+          : '';
+
         setStatus(
-          `Đang gọi AI sinh đợt ${batchIdx + 1}/${batches.length} (${collected.length}/${totalGoal} câu)...`,
+          `Đang gọi AI sinh đợt ${batchIdx + 1}/${batches.length}${chunkNote} (${collected.length}/${totalGoal} câu)...`,
           'info'
         );
 
@@ -631,7 +770,7 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
-            text,
+            text: batchText,
             questionCount: batchCount,
             customApiKey: getCustomApiKey(),
             topic: quizTitle.value.trim(),
@@ -660,7 +799,12 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
       }
 
       updatePreviewStatusHeader('Gemini AI');
-      setStatus(`Hoàn tất! Đã tạo ${collected.length} câu hỏi kèm giải thích.`, 'success');
+      const longNote = isLongText
+        ? (batches.length > 1
+          ? ` (Đã phân bổ nội dung qua ${textChunks.length} phần của tài liệu dài).`
+          : ' (Đã trích mẫu đầu–giữa–cuối từ tài liệu dài >15.000 ký tự).')
+        : '';
+      setStatus(`Hoàn tất! Đã tạo ${collected.length} câu hỏi kèm giải thích.${longNote}`, 'success');
     } catch (err) {
       if (err.name === 'AbortError') {
         if (collected.length > 0) {
@@ -695,9 +839,11 @@ function renderQuestionsPreview(options = {}) {
   const shouldScroll = options.scroll !== false;
   questionCountBadge.textContent = String(currentQuestions.length);
   questionsContainer.innerHTML = '';
+  const { warningsByIndex } = validateQuestionBank(currentQuestions);
 
   currentQuestions.forEach((q, qIdx) => {
     const answered = isQuestionAnswered(q);
+    const cardWarnings = warningsByIndex.get(qIdx) || [];
     const card = document.createElement('div');
     card.className = answered ? 'qq-question-card' : 'qq-question-card is-missing-answer';
     card.dataset.qIndex = String(qIdx);
@@ -725,6 +871,10 @@ function renderQuestionsPreview(options = {}) {
       ? ''
       : '<div class="qq-missing-badge"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Chưa có đáp án đúng — bấm chọn 1 phương án bên dưới</div>';
 
+    const warningBanner = cardWarnings.length > 0
+      ? `<div class="qq-warn-badge"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> ${cardWarnings.map((w) => escapeHtml(w)).join(' • ')}</div>`
+      : '';
+
     const correctExp = q.a?.find((opt) => opt.correct)?.explanation || '';
     card.innerHTML = `
       <div class="qq-card-topbar">
@@ -739,6 +889,7 @@ function renderQuestionsPreview(options = {}) {
         </div>
       </div>
       ${missingBanner}
+      ${warningBanner}
       <div class="qq-options-grid">${optionsHtml}</div>
       ${correctExp ? `<div class="qq-explanation-box">💡 <b>Giải thích:</b> ${escapeHtml(correctExp)}</div>` : ''}
     `;
@@ -806,6 +957,7 @@ function handlePreviewContainerClick(event) {
       explanation: idx === optIdx ? (opt.explanation || prevExp) : opt.explanation
     }));
     delete targetQ.missingAnswer;
+    delete targetQ.multipleCorrect;
 
     updatePreviewStatusHeader();
     renderQuestionsPreview({ scroll: false });
@@ -841,6 +993,12 @@ function handlePreviewContainerClick(event) {
     }
 
     const selectedCorrectIdx = checkedRadio ? Number(checkedRadio.value) : -1;
+    if (selectedCorrectIdx >= 0 && !optInputs[selectedCorrectIdx]?.value.trim()) {
+      setStatus('Phương án được chọn làm đáp án đúng không được để trống.', 'error');
+      optInputs[selectedCorrectIdx]?.focus();
+      return;
+    }
+
     const newExplanation = (expInput?.value || '').trim();
     const prevOpts = currentQuestions[qIdx].a || [];
 
@@ -1024,7 +1182,7 @@ function endAbortableTask(controller) {
 }
 
 function setBusyState(isBusy, canAbort = false) {
-  [btnScan, btnAiGenerate, btnAiTopUp, importBankBtn, btnPublish].forEach((el) => {
+  [btnScan, btnAiGenerate, btnAiTopUp, importBankBtn, btnPublish, btnPlayNow, btnDownloadHtml].forEach((el) => {
     if (el) el.disabled = isBusy;
   });
   if (btnCancelAi) {

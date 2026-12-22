@@ -5,7 +5,8 @@
   "main": "public/index.html",
   "scripts": {
     "dev": "wrangler pages dev public",
-    "deploy": "wrangler pages deploy public"
+    "deploy": "wrangler pages deploy public",
+    "test": "node --test tests/*.test.mjs"
   },
   "keywords": ["quiz", "dec", "cloudflare-pages", "education"],
   "author": "Thầy Đức DEC",

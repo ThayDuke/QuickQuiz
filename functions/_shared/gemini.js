@@ -1,9 +1,5 @@
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_GEMINI_MODELS = [
-  'gemini-3.5-flash',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite'
-];
+const FALLBACK_GEMINI_MODELS = ['gemini-3.5-flash'];
 
 function buildModelChain(primaryModel) {
   return [...new Set([primaryModel, ...FALLBACK_GEMINI_MODELS].filter(Boolean))];
@@ -39,6 +35,7 @@ async function requestGeminiModel(model, apiKey, parts, temperature, env) {
     contents: [{ parts }],
     generationConfig: {
       temperature,
+      maxOutputTokens: 8192,
       responseMimeType: 'application/json'
     }
   });
@@ -70,6 +67,86 @@ async function requestGeminiModel(model, apiKey, parts, temperature, env) {
   });
 }
 
+function stripCodeFences(text) {
+  return String(text || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+}
+
+function tryParseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function rescueTruncatedJsonArray(text) {
+  const start = text.indexOf('[');
+  if (start === -1) return null;
+
+  let inString = false;
+  let escaped = false;
+  let braceDepth = 0;
+  let lastCompleteObjectEnd = -1;
+
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      braceDepth++;
+    } else if (ch === '}') {
+      if (braceDepth > 0) braceDepth--;
+      if (braceDepth === 0) lastCompleteObjectEnd = i;
+    }
+  }
+
+  if (lastCompleteObjectEnd === -1) return null;
+  const candidate = `${text.slice(start, lastCompleteObjectEnd + 1)}]`.replace(/,\s*([\]}])/g, '$1');
+  return tryParseJson(candidate);
+}
+
+export function parseGeminiJson(rawText) {
+  const cleaned = stripCodeFences(rawText);
+  if (!cleaned) return null;
+
+  const direct = tryParseJson(cleaned);
+  if (direct !== null) return direct;
+
+  const noTrailingComma = cleaned.replace(/,\s*([\]}])/g, '$1');
+  const parsedNoComma = tryParseJson(noTrailingComma);
+  if (parsedNoComma !== null) return parsedNoComma;
+
+  const arrStart = noTrailingComma.indexOf('[');
+  const arrEnd = noTrailingComma.lastIndexOf(']');
+  if (arrStart !== -1 && arrEnd > arrStart) {
+    const sliced = tryParseJson(noTrailingComma.slice(arrStart, arrEnd + 1));
+    if (sliced !== null) return sliced;
+  }
+
+  const objStart = noTrailingComma.indexOf('{');
+  const objEnd = noTrailingComma.lastIndexOf('}');
+  if (objStart !== -1 && objEnd > objStart) {
+    const sliced = tryParseJson(noTrailingComma.slice(objStart, objEnd + 1));
+    if (sliced !== null) return sliced;
+  }
+
+  return rescueTruncatedJsonArray(noTrailingComma);
+}
+
 export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, temperature = 0.2 }) {
   if (!apiKey) {
     return {
@@ -80,23 +157,45 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
   }
 
   const primaryModel = String(env?.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-  const modelChain = buildModelChain(primaryModel);
+  const activeModels = buildModelChain(primaryModel);
+  const retryDelaysMs = [800, 1500];
   let res = null;
+  let lastOverloadRes = null;
 
-  for (let i = 0; i < modelChain.length; i++) {
-    res = await requestGeminiModel(modelChain[i], apiKey, parts, temperature, env);
-    if (res.ok) break;
+  for (let round = 0; round < 2 && activeModels.length > 0; round++) {
+    for (let i = 0; i < activeModels.length; i++) {
+      const model = activeModels[i];
+      res = await requestGeminiModel(model, apiKey, parts, temperature, env);
+      if (res.ok) break;
 
-    // Chỉ fallback khi model quá tải tạm thời (503) hoặc không khả dụng theo thế hệ khóa (404)
-    if (res.status !== 404 && res.status !== 503) break;
-    if (res.status === 503 && i < modelChain.length - 1) {
-      await sleep(500);
+      if (res.status === 404) {
+        activeModels.splice(i, 1);
+        i--;
+        continue;
+      }
+
+      if (res.status === 503) {
+        lastOverloadRes = res;
+        continue;
+      }
+
+      // Các lỗi khác (400, 401, 403, 429...) dừng ngay, không retry/fallback
+      round = 2;
+      break;
     }
+
+    if (res?.ok || round >= 1 || activeModels.length === 0) break;
+    await sleep(retryDelaysMs[round] || 800);
   }
 
-  if (!res.ok) {
-    const errText = await res.text();
-    const isQuotaError = res.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(errText);
+  if (res && !res.ok && res.status === 404 && lastOverloadRes) {
+    res = lastOverloadRes;
+  }
+
+  if (!res || !res.ok) {
+    const statusCode = res?.status || 503;
+    const errText = res ? await res.text() : '';
+    const isQuotaError = statusCode === 429 || /RESOURCE_EXHAUSTED|quota/i.test(errText);
     if (isQuotaError && !isUsingCustomKey) {
       return {
         errorResponse: jsonResponse({
@@ -105,7 +204,7 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
         }, 429)
       };
     }
-    if (res.status === 503) {
+    if (statusCode === 503) {
       return {
         errorResponse: jsonResponse({
           error: 'Máy chủ AI (Gemini) hiện đang quá tải tạm thời. Vui lòng thử lại sau ít phút.'
@@ -114,25 +213,30 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
     }
     return {
       errorResponse: jsonResponse({
-        error: `Lỗi Gemini API (${res.status}): ${errText.slice(0, 360)}`
-      }, res.status)
+        error: `Lỗi Gemini API (${statusCode}): ${errText.slice(0, 360)}`
+      }, statusCode)
     };
   }
 
   const geminiData = await res.json();
-  const rawContent = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  const cleaned = rawContent.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const responseParts = Array.isArray(geminiData?.candidates?.[0]?.content?.parts)
+    ? geminiData.candidates[0].content.parts
+    : [];
+  const rawContent = responseParts
+    .filter((p) => !p?.thought && typeof p?.text === 'string')
+    .map((p) => p.text)
+    .join('\n');
 
-  try {
-    const data = JSON.parse(cleaned);
+  const data = parseGeminiJson(rawContent);
+  if (data !== null) {
     return { data };
-  } catch {
-    return {
-      errorResponse: jsonResponse({
-        error: 'AI trả về dữ liệu không đúng cú pháp JSON.'
-      }, 502)
-    };
   }
+
+  return {
+    errorResponse: jsonResponse({
+      error: 'AI trả về dữ liệu không đúng cú pháp JSON.'
+    }, 502)
+  };
 }
 
 export function sanitizeQuestionList(rawInput) {

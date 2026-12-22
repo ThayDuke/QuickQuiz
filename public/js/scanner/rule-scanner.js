@@ -195,31 +195,33 @@ export function extractQuestionsBySchema(rows, schema) {
     totalDataRows++;
 
     const qText = String(row[questionCol] ?? '').trim();
-    const optTexts = optionCols
-      .map((colIdx) => String(row[colIdx] ?? '').trim())
-      .filter(Boolean);
+    const rawSlotTexts = optionCols.map((colIdx) => String(row[colIdx] ?? '').trim());
+    const nonEmptyEntries = rawSlotTexts
+      .map((text, slotIdx) => ({ text, slotIdx }))
+      .filter((entry) => entry.text.length > 0);
 
-    if (!qText || optTexts.length < 2) {
+    if (!qText || nonEmptyEntries.length < 2) {
       skippedCount++;
       continue;
     }
 
-    if (correctCol < 0) {
-      skippedCount++;
-      continue;
-    }
-
-    const correctIndex = resolveCorrectIndex(row[correctCol], optTexts);
-    if (correctIndex === -1) {
-      skippedCount++;
-      continue;
+    let correctEntryIdx = -1;
+    if (correctCol >= 0) {
+      const rawCorrectSlot = resolveCorrectIndex(row[correctCol], rawSlotTexts);
+      correctEntryIdx = rawCorrectSlot !== -1
+        ? nonEmptyEntries.findIndex((entry) => entry.slotIdx === rawCorrectSlot)
+        : -1;
+      if (correctEntryIdx === -1) {
+        skippedCount++;
+        continue;
+      }
     }
 
     const explanationText = explanationCol >= 0 ? String(row[explanationCol] ?? '').trim() : '';
-    const options = optTexts.map((opt, idx) => ({
-      text: opt,
-      correct: idx === correctIndex ? true : undefined,
-      explanation: idx === correctIndex ? explanationText : ''
+    const options = nonEmptyEntries.map((entry, idx) => ({
+      text: entry.text,
+      ...(correctEntryIdx !== -1 && idx === correctEntryIdx ? { correct: true } : {}),
+      explanation: correctEntryIdx !== -1 && idx === correctEntryIdx ? explanationText : ''
     }));
 
     questions.push({ q: qText, a: options });
@@ -497,9 +499,23 @@ function tryParseStructuredItems(text) {
   return null;
 }
 
+function stripFormattingMarks(text) {
+  return String(text ?? '').replace(/\[\[\/?MARK\]\]/g, '');
+}
+
+function detectOptionEmphasisLevel(rawLine, optBodyPlain) {
+  if (!rawLine || !rawLine.includes('[[MARK]]')) return 0;
+  // Tách phần thân phương án sau ký tự A./B./C./D. để phân biệt in đậm chữ cái với in đậm nội dung
+  const afterLetter = rawLine.replace(/^(?:\[\[MARK\]\])?[*]?\[?[A-F]\]?[.:)](?:\[\[\/MARK\]\])?\s*/i, '');
+  if (afterLetter.includes('[[MARK]]') || (optBodyPlain && rawLine.includes(`[[MARK]]${optBodyPlain}`))) {
+    return 2;
+  }
+  return 1;
+}
+
 function splitInlineOptionSegments(line) {
   // Nhận diện nhiều phương án nằm trên cùng 1 dòng (ví dụ: "A. Pen   B. Book   C. Desk   D. Chair")
-  const inlineRegex = /(?:^|\s{2,}|\t)([*]?\[?[A-F]\]?[.:)])\s+/gi;
+  const inlineRegex = /(?:^|\s{2,}|\t)((?:\[\[MARK\]\])?[*]?\[?[A-F]\]?[.:)](?:\[\[\/MARK\]\])?)\s+/gi;
   const matches = [];
   let match;
   while ((match = inlineRegex.exec(line)) !== null) {
@@ -515,8 +531,11 @@ function splitInlineOptionSegments(line) {
     return null;
   }
 
-  const letters = matches.map((m) => m.marker.replace(/[^A-Fa-f]/g, '').toUpperCase());
-  if (letters[0] !== 'A' || letters[1] !== 'B') {
+  const letters = matches.map((m) => stripFormattingMarks(m.marker).replace(/[^A-Fa-f]/g, '').toUpperCase());
+  const isSequential = letters.every(
+    (letter, idx) => idx === 0 || letter.charCodeAt(0) === letters[idx - 1].charCodeAt(0) + 1
+  );
+  if (!isSequential || !['A', 'C', 'E'].includes(letters[0])) {
     return null;
   }
 
@@ -579,7 +598,9 @@ function parseExamStyleText(text) {
   };
 
   for (let i = 0; i < expandedLines.length; i++) {
-    const line = expandedLines[i];
+    const rawLine = expandedLines[i];
+    const line = stripFormattingMarks(rawLine).trim();
+    if (!line) continue;
 
     if (answerSectionHeading.test(line)) {
       flushCurrent();
@@ -605,7 +626,16 @@ function parseExamStyleText(text) {
     }
 
     const qMatch = line.match(qStartPattern);
-    if (qMatch && !optPattern.test(line)) {
+    const isBareNumberMatch = Boolean(qMatch && !qMatch[1] && qMatch[3]);
+    const candidateNum = qMatch ? Number(qMatch[1] || qMatch[3]) : -1;
+    const isUnlikelyBareSplit = Boolean(
+      isBareNumberMatch &&
+      currentQ &&
+      (currentQ.options.length === 0 || Boolean(currentQ.explanation)) &&
+      candidateNum !== currentQ.num + 1
+    );
+
+    if (qMatch && !optPattern.test(line) && !isUnlikelyBareSplit) {
       flushCurrent();
       inAnswerKeySection = false;
       const qNum = Number(qMatch[1] || qMatch[3]);
@@ -650,7 +680,8 @@ function parseExamStyleText(text) {
       currentQ.options.push({
         letter,
         text: optText,
-        isMarkedCorrect
+        isMarkedCorrect,
+        emphasisLevel: detectOptionEmphasisLevel(rawLine, optText)
       });
       continue;
     }
@@ -663,6 +694,9 @@ function parseExamStyleText(text) {
       } else {
         const lastOpt = currentQ.options[currentQ.options.length - 1];
         lastOpt.text += ' ' + line;
+        if (rawLine.includes('[[MARK]]')) {
+          lastOpt.emphasisLevel = Math.max(lastOpt.emphasisLevel || 0, 2);
+        }
       }
     }
   }
@@ -682,11 +716,26 @@ function parseExamStyleText(text) {
 
 function finalizeQuestion(rawQ) {
   let correctIndex = -1;
+  let multipleCorrect = false;
   if (rawQ.correctKey) {
     correctIndex = rawQ.options.findIndex((o) => o.letter === rawQ.correctKey);
   }
   if (correctIndex === -1) {
+    const markedCount = rawQ.options.filter((o) => o.isMarkedCorrect).length;
+    multipleCorrect = markedCount > 1;
     correctIndex = rawQ.options.findIndex((o) => o.isMarkedCorrect);
+  }
+  if (correctIndex === -1) {
+    // Nếu chỉ duy nhất 1 phương án được in đậm/gạch chân ở phần nội dung (hoặc chữ cái), dùng làm đáp án đúng
+    const bodyEmphIndexes = rawQ.options.reduce((acc, o, idx) => (o.emphasisLevel === 2 ? [...acc, idx] : acc), []);
+    if (bodyEmphIndexes.length === 1) {
+      correctIndex = bodyEmphIndexes[0];
+    } else if (bodyEmphIndexes.length === 0) {
+      const anyEmphIndexes = rawQ.options.reduce((acc, o, idx) => (o.emphasisLevel >= 1 ? [...acc, idx] : acc), []);
+      if (anyEmphIndexes.length === 1) {
+        correctIndex = anyEmphIndexes[0];
+      }
+    }
   }
 
   // Không tự động gán ngầm đáp án A khi đề thiếu đáp án để tránh phát đề sai đáp án
@@ -704,7 +753,8 @@ function finalizeQuestion(rawQ) {
   return {
     q: rawQ.q.trim(),
     a: options,
-    ...(missingAnswer ? { missingAnswer: true } : {})
+    ...(missingAnswer ? { missingAnswer: true } : {}),
+    ...(multipleCorrect ? { multipleCorrect: true } : {})
   };
 }
 
@@ -735,6 +785,7 @@ export function normalizeDecQuestions(questions) {
 
     if (!qText || options.length < 2) continue;
 
+    const correctCount = options.filter((opt) => opt.correct).length;
     let firstCorrectIdx = options.findIndex((opt) => opt.correct);
     if (firstCorrectIdx === -1 && (item.correct !== undefined || item.answer !== undefined)) {
       firstCorrectIdx = resolveCorrectIndex(
@@ -744,6 +795,7 @@ export function normalizeDecQuestions(questions) {
     }
 
     const missingAnswer = firstCorrectIdx === -1;
+    const multipleCorrect = Boolean(item.multipleCorrect) || correctCount > 1;
     const cleanOptions = options.map((opt, idx) => ({
       text: opt.text,
       ...(!missingAnswer && idx === firstCorrectIdx ? { correct: true } : {}),
@@ -753,9 +805,129 @@ export function normalizeDecQuestions(questions) {
     normalized.push({
       q: qText,
       a: cleanOptions,
-      ...(missingAnswer ? { missingAnswer: true } : {})
+      ...(missingAnswer ? { missingAnswer: true } : {}),
+      ...(multipleCorrect ? { multipleCorrect: true } : {})
     });
   }
 
   return normalized;
+}
+
+const SHUFFLE_SENSITIVE_PATTERN = /\b(?:ca\s+[a-f]\s*(?:,|va|&)\s*[a-f]|[a-f]\s*(?:,|va|&)\s*[a-f]\s+deu\s+(?:dung|sai)|tat\s+ca\s+(?:cac\s+)?(?:phuong\s+an|dap\s+an|lua\s+chon)?\s*tren|tat\s+ca\s+deu\s+(?:dung|sai)|both\s+[a-f]\s+(?:and|&)\s+[a-f]|all\s+of\s+the\s+above|none\s+of\s+the\s+above)\b/;
+
+function foldForMatch(text) {
+  return String(text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function validateQuestionBank(questions) {
+  const list = Array.isArray(questions) ? questions : [];
+  const warningsByIndex = new Map();
+  const seenQuestions = new Set();
+  let totalWarnings = 0;
+
+  list.forEach((q, idx) => {
+    const warnings = [];
+    if (q?.multipleCorrect) {
+      warnings.push('Dữ liệu gốc đánh dấu >1 đáp án đúng (đã giữ phương án đầu tiên).');
+    }
+
+    const opts = Array.isArray(q?.a) ? q.a : [];
+    const seenOpts = new Set();
+    let hasDupOpt = false;
+    let hasShuffleSensitive = false;
+
+    for (const opt of opts) {
+      const folded = foldForMatch(opt?.text);
+      if (!folded) continue;
+      if (seenOpts.has(folded)) {
+        hasDupOpt = true;
+      } else {
+        seenOpts.add(folded);
+      }
+      if (SHUFFLE_SENSITIVE_PATTERN.test(folded)) {
+        hasShuffleSensitive = true;
+      }
+    }
+
+    if (hasDupOpt) {
+      warnings.push('Có phương án bị trùng nội dung trong câu này.');
+    }
+    if (hasShuffleSensitive) {
+      warnings.push('Có phương án phụ thuộc thứ tự ("Cả A và B" / "Tất cả trên") — dễ sai khi xáo trộn đáp án.');
+    }
+
+    const foldedQ = foldForMatch(q?.q);
+    if (foldedQ) {
+      if (seenQuestions.has(foldedQ)) {
+        warnings.push('Nội dung câu hỏi bị trùng với câu khác trong danh sách.');
+      } else {
+        seenQuestions.add(foldedQ);
+      }
+    }
+
+    if (warnings.length > 0) {
+      warningsByIndex.set(idx, warnings);
+      totalWarnings += warnings.length;
+    }
+  });
+
+  return {
+    totalWarnings,
+    affectedCount: warningsByIndex.size,
+    warningsByIndex
+  };
+}
+
+export function splitTextIntoAiChunks(text, maxChars = 15000) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const chunks = [];
+  let cursor = 0;
+
+  while (cursor < clean.length) {
+    let end = Math.min(cursor + maxChars, clean.length);
+    if (end < clean.length) {
+      const minBoundary = cursor + Math.floor(maxChars * 0.6);
+      const breakAtDoubleNewline = clean.lastIndexOf('\n\n', end);
+      const breakAtNewline = clean.lastIndexOf('\n', end);
+      const breakAtSpace = clean.lastIndexOf(' ', end);
+
+      if (breakAtDoubleNewline >= minBoundary) {
+        end = breakAtDoubleNewline;
+      } else if (breakAtNewline >= minBoundary) {
+        end = breakAtNewline;
+      } else if (breakAtSpace >= minBoundary) {
+        end = breakAtSpace;
+      }
+    }
+
+    const slice = clean.slice(cursor, end).trim();
+    if (slice) chunks.push(slice);
+    cursor = end;
+    while (cursor < clean.length && /\s/.test(clean[cursor])) cursor++;
+  }
+
+  return chunks;
+}
+
+export function buildRepresentativeAiExcerpt(text, maxChars = 15000) {
+  const clean = String(text ?? '').trim();
+  if (clean.length <= maxChars) return clean;
+
+  const sep = '\n\n...\n\n';
+  const partBudget = Math.floor((maxChars - sep.length * 2) / 3);
+  const head = clean.slice(0, partBudget).trim();
+  const midStart = Math.max(0, Math.floor((clean.length - partBudget) / 2));
+  const mid = clean.slice(midStart, midStart + partBudget).trim();
+  const tail = clean.slice(clean.length - partBudget).trim();
+  return `${head}${sep}${mid}${sep}${tail}`;
 }

@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QuickQuiz by DEC</title>
   <link rel="stylesheet" href="./vendor/dec-offline-fonts.css" />
   <link rel="stylesheet" href="./vendor/fontawesome/css/all.min.css" />
@@ -29,13 +29,13 @@
             <i class="fa-solid fa-upload" aria-hidden="true"></i>Import
           </button>
         </div>
-        <input type="file" id="fileInput" class="file-input-hidden" accept=".docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.txt,.json,.jsonl" />
+        <input type="file" id="fileInput" class="file-input-hidden" accept=".docx,.xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt,.json,.jsonl" multiple />
 
         <div class="qq-textarea-header">
           <label class="main-label qq-inline-label" for="rawInput">Nội dung câu hỏi / Văn bản nguồn</label>
           <button type="button" id="btnClearText" class="btn ghost qq-mini-btn">Xóa nhanh</button>
         </div>
-        <textarea id="rawInput" class="dec-mono" placeholder="Dán trực tiếp câu hỏi đã chuẩn hóa (JSON / JS items / Câu 1: ... A. B. C. D. Đáp án: ...) hoặc văn bản thô bất kỳ, hoặc kéo thả file (.docx, .xlsx, .png, .jpg, .txt) vào đây..."></textarea>
+        <textarea id="rawInput" class="dec-mono" placeholder="Dán trực tiếp câu hỏi đã chuẩn hóa (JSON / JS items / Câu 1: ... A. B. C. D. Đáp án: ...) hoặc văn bản thô bất kỳ, hoặc kéo thả file (.docx, .xlsx, .csv, .pdf, nhiều ảnh .png/.jpg, .txt) vào đây..."></textarea>
 
         <div class="qq-controls-grid">
           <div class="config-row qq-stepper-row">
@@ -111,8 +111,8 @@
           <div class="prompt-body qq-guide-body">
             <ul>
               <li><b>Nhánh 1 – Dữ liệu đã chuẩn hóa</b> (JSON, JSONL, đề dạng <code>Câu 1: ... A. B. C. D. Đáp án: A</code> kèm bảng đáp án cuối đề, hoặc file <code>.xlsx</code> chuẩn cột): Hệ thống dùng trực tiếp làm ngân hàng câu hỏi, <b>không gọi AI</b> sinh thêm giải thích. Nếu ngân hàng nhiều hơn <b>N</b> câu sẽ lấy ngẫu nhiên <b>N</b> câu; nếu ít hơn <b>N</b> câu có thể làm ngay hoặc dùng AI sinh bù.</li>
-              <li><b>Nhánh 2 – Dữ liệu chưa chuẩn hóa</b> (văn bản thô, ghi chú, tài liệu <code>.docx</code> tự do, hoặc ảnh chụp đề): Ảnh được tự động nén tối ưu trên trình duyệt trước khi gửi Gemini AI bóc tách; văn bản thô được chia batch <b>20 câu/lần</b> khi <b>N &gt; 20</b> và giữ lại ngay các câu đã sinh nếu bấm Dừng.</li>
-              <li><b>Sửa nhanh &amp; Cấu hình linh hoạt:</b> Số câu từ <code>5–100</code> (mặc định <code>20</code>); Thời gian từ <code>5–180</code> phút hoặc nhập <code>0</code> nếu không giới hạn giờ. Trên khung xem trước đề, bấm trực tiếp vào phương án để chọn lại đáp án đúng hoặc bấm <b>Sửa / Xóa</b> từng câu.</li>
+              <li><b>Nhánh 2 – Dữ liệu chưa chuẩn hóa</b> (văn bản thô, ghi chú, tài liệu <code>.docx</code> tự do, hoặc ảnh chụp đề): Ảnh được tự động nén tối ưu trên trình duyệt trước khi gửi Gemini AI bóc tách; văn bản thô được chia batch <b>10 câu/lần</b> khi <b>N &gt; 10</b> (tối đa 15.000 ký tự đầu) và giữ lại ngay các câu đã sinh nếu bấm Dừng.</li>
+              <li><b>Sửa nhanh &amp; Cấu hình linh hoạt:</b> Số câu từ <code>1–100</code> (mặc định <code>20</code>); Thời gian từ <code>5–180</code> phút hoặc nhập <code>0</code> nếu không giới hạn giờ. Trên khung xem trước đề, bấm trực tiếp vào phương án để chọn lại đáp án đúng hoặc bấm <b>Sửa / Xóa</b> từng câu.</li>
               <li><b>API Key cá nhân (BYOK):</b> Bấm nút ⚙️ ở góc trên để nhập Gemini API Key lưu cục bộ trên trình duyệt (<code>localStorage</code>) nếu máy chủ hết hạn mức miễn phí.</li>
             </ul>
           </div>
@@ -130,7 +130,7 @@
       <div class="dmu-alert-copy">
         <h2 id="aiConfirmTitle">Dữ liệu chưa chuẩn hóa</h2>
         <p id="aiConfirmMessage">Không phát hiện cấu trúc câu hỏi trắc nghiệm chuẩn. Bạn có muốn dùng <b>Gemini AI</b> để sinh <span id="aiConfirmCount">20</span> câu hỏi kèm giải thích không?</p>
-        <p class="dmu-alert-note">Nếu số câu lớn hơn 20, hệ thống sẽ tự động chia từng batch 20 câu.</p>
+        <p class="dmu-alert-note">Nếu số câu lớn hơn 10, hệ thống sẽ tự động chia từng batch 10 câu.</p>
       </div>
       <div class="dmu-alert-actions">
         <button id="btnAiCancel" type="button" class="btn ghost">Hủy bỏ</button>
