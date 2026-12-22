@@ -808,6 +808,8 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
   const textChunks = splitTextIntoAiChunks(text, AI_MAX_INPUT_CHARS);
   const isLongText = textChunks.length > 1;
   let batchIdx = 0;
+  let topUpRetries = 0;
+  const MAX_TOPUP_RETRIES = 2;
 
   const commitCollectedProgress = (subtitleText) => {
     if (collected.length === 0) return;
@@ -862,8 +864,16 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
         }
 
         if (Array.isArray(data.questions) && data.questions.length > 0) {
-          collected.push(...data.questions);
+          const remainingNeeded = totalGoal - collected.length;
+          const accepted = remainingNeeded > 0 ? data.questions.slice(0, remainingNeeded) : [];
+          collected.push(...accepted);
           batchIdx += 1;
+
+          if (batchIdx >= batches.length && collected.length < totalGoal && topUpRetries < MAX_TOPUP_RETRIES) {
+            topUpRetries += 1;
+            batches.push(Math.min(AI_BATCH_SIZE, totalGoal - collected.length));
+          }
+
           commitCollectedProgress(
             `AI đã sinh ${collected.length}/${totalGoal} câu hỏi chuẩn DEC kèm giải thích.`
           );

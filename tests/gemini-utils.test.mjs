@@ -38,3 +38,34 @@ test('sanitizeQuestionList normalizes letter hint and filters invalid questions'
   assert.equal(valid[0].a[1].correct, true);
   assert.equal(valid[0].a[0].correct, undefined);
 });
+
+test('sanitizeQuestionList rejects duplicate options and under-4 options when rejectDuplicateOptions is enabled', () => {
+  const input = [
+    {
+      q: 'Duplicate options (D and E identical)',
+      a: [
+        { text: 'Hòn Đỉnh Hương.', correct: true },
+        { text: 'Hòn Trống Mái.' },
+        { text: 'Đảo Ti Tốp.' },
+        { text: 'Hang Sửng Sốt.' },
+        { text: 'hang sửng sốt' }
+      ]
+    },
+    {
+      q: 'Valid 4 distinct options',
+      a: [
+        { text: 'Hòn Đỉnh Hương.', correct: true },
+        { text: 'Hòn Trống Mái.' },
+        { text: 'Đảo Ti Tốp.' },
+        { text: 'Hang Sửng Sốt.' }
+      ]
+    }
+  ];
+
+  const strictValid = sanitizeQuestionList(input, { rejectDuplicateOptions: true, minOptions: 4 });
+  assert.equal(strictValid.length, 1);
+  assert.equal(strictValid[0].q, 'Valid 4 distinct options');
+
+  const defaultValid = sanitizeQuestionList(input);
+  assert.equal(defaultValid.length, 2);
+});

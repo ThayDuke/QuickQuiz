@@ -23,7 +23,8 @@ Nhiệm vụ: Dựa vào thông tin văn bản người dùng cung cấp, hãy t
 # QUY TẮC SƯ PHẠM DEC:
 - Chủ đề: ${String(topic || '').trim() || 'Theo ngữ cảnh tài liệu người dùng gửi'}.
 - Tone: thân thiện, sư phạm, khích lệ.
-- Mỗi câu trắc nghiệm có đúng 4 đáp án.
+- Mỗi câu trắc nghiệm có ĐÚNG 4 đáp án (tuyệt đối không tạo 5 đáp án).
+- TẤT CẢ 4 đáp án trong cùng một câu hỏi PHẢI hoàn toàn khác nhau về nội dung; TUYỆT ĐỐI KHÔNG được trùng lặp, giống hệt nhau hoặc chỉ khác dấu câu/chữ hoa.
 - Bắt buộc chỉ có duy nhất 1 đáp án đúng (có thuộc tính "correct": true).
 - BẮT BUỘC có trường "explanation" cho mọi đáp án (cả đáp án đúng và 3 đáp án sai, giải thích rõ nguyên nhân).${avoidDupNote}
 - CHỈ TRẢ VỀ DUY NHẤT 01 MẢNG JSON HỢP LỆ. KHÔNG thêm bất kỳ ghi chú hay văn bản nào ngoài JSON.
@@ -54,14 +55,23 @@ ${text.slice(0, MAX_GENERATE_INPUT_CHARS)}`;
 
     if (result.errorResponse) return result.errorResponse;
 
-    const questions = sanitizeQuestionList(result.data);
+    const rawList = Array.isArray(result.data)
+      ? result.data
+      : (Array.isArray(result.data?.questions) ? result.data.questions : []);
+    const questions = sanitizeQuestionList(rawList, {
+      rejectDuplicateOptions: true,
+      minOptions: 4
+    });
     if (questions.length === 0) {
-      return jsonResponse({ error: 'AI không sinh được câu hỏi hợp lệ có đáp án đúng từ văn bản này.' }, 422);
+      return jsonResponse({
+        error: 'Lỗi tạo bài bằng AI: các câu hỏi trả về bị trùng phương án hoặc thiếu đáp án hợp lệ. Vui lòng thử lại.'
+      }, 422);
     }
 
     return jsonResponse({
       success: true,
       questions,
+      rejectedCount: Math.max(0, rawList.length - questions.length),
       truncatedInput: text.length > MAX_GENERATE_INPUT_CHARS,
       sourceCharsUsed: Math.min(text.length, MAX_GENERATE_INPUT_CHARS)
     });

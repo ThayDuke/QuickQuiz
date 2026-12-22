@@ -239,7 +239,27 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
   };
 }
 
-export function sanitizeQuestionList(rawInput) {
+function normalizeOptionKey(text) {
+  return String(text ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[.,;:!?]+$/g, '')
+    .trim();
+}
+
+export function hasDuplicateOptions(opts) {
+  const seen = new Set();
+  for (const opt of opts) {
+    const key = normalizeOptionKey(opt?.text);
+    if (!key) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+export function sanitizeQuestionList(rawInput, { rejectDuplicateOptions = false, minOptions = 2 } = {}) {
   const list = Array.isArray(rawInput)
     ? rawInput
     : (rawInput && Array.isArray(rawInput.questions) ? rawInput.questions : []);
@@ -269,7 +289,8 @@ export function sanitizeQuestionList(rawInput) {
       })
       .filter((opt) => opt.text.length > 0);
 
-    if (opts.length < 2) continue;
+    if (opts.length < minOptions) continue;
+    if (rejectDuplicateOptions && hasDuplicateOptions(opts)) continue;
 
     let correctIdx = opts.findIndex((opt) => opt.correct);
     if (correctIdx === -1 && (item.correct !== undefined || item.answer !== undefined)) {
