@@ -156,20 +156,39 @@ body[data-theme="elegant"] .config-label {
 
 /* === QuickQuiz Standalone Shell (matches ToolQuiz/QTemp centered layout) === */
 body {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   background: var(--bg-color);
   background-image: var(--shell-background-image);
-  padding: clamp(12px, 2.5vw, 28px);
+  padding: clamp(10px, 2dvh, 24px) clamp(12px, 2.5vw, 28px);
 }
 
 .container {
   max-width: 900px;
   margin: 0 auto;
+  padding: clamp(14px, 2.2dvh, 22px);
+  gap: clamp(8px, 1.4dvh, 14px);
   border: 1px solid var(--border-main);
   box-shadow: var(--shadow-main);
 }
 
+.btns {
+  margin-top: clamp(12px, 2dvh, 24px);
+}
+
+.prompt-details {
+  margin-top: clamp(10px, 1.8dvh, 20px);
+}
+
 /* Responsive constraints match ToolSlide for perfect uniformity */
 @media (max-width: 760px) {
+  body {
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
   #items,
   .prompt-body textarea {
     min-height: 300px;
@@ -231,7 +250,7 @@ body {
   align-items: center;
   justify-content: center;
   position: relative;
-  margin-bottom: 10px;
+  margin-bottom: clamp(2px, 0.8dvh, 10px);
 }
 
 .qq-title {
@@ -268,8 +287,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 16px;
-  margin-bottom: 8px;
+  margin-top: clamp(10px, 1.5dvh, 16px);
+  margin-bottom: clamp(4px, 0.8dvh, 8px);
 }
 
 .qq-inline-label {
@@ -284,7 +303,9 @@ body {
 }
 
 #rawInput {
-  min-height: 240px;
+  min-height: 120px;
+  height: clamp(120px, 22dvh, 240px);
+  resize: vertical;
 }
 
 #rawInput.dragover {
@@ -296,8 +317,8 @@ body {
 .qq-controls-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px 28px;
-  margin-top: 16px;
+  gap: 14px 28px;
+  margin-top: clamp(10px, 1.5dvh, 16px);
   align-items: center;
 }
 
@@ -579,8 +600,8 @@ body {
 }
 
 .dec-footer {
-  margin-top: 18px;
-  padding: 10px 8px 4px;
+  margin-top: clamp(4px, 1.2dvh, 18px);
+  padding: clamp(4px, 0.8dvh, 10px) 8px 4px;
   text-align: center;
   font-size: 0.82rem;
   color: var(--muted-text);
