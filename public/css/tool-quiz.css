@@ -154,6 +154,20 @@ body[data-theme="elegant"] .config-label {
   margin-top: 2px;
 }
 
+/* === QuickQuiz Standalone Shell (matches ToolQuiz/QTemp centered layout) === */
+body {
+  background: var(--bg-color);
+  background-image: var(--shell-background-image);
+  padding: clamp(12px, 2.5vw, 28px);
+}
+
+.container {
+  max-width: 900px;
+  margin: 0 auto;
+  border: 1px solid var(--border-main);
+  box-shadow: var(--shadow-main);
+}
+
 /* Responsive constraints match ToolSlide for perfect uniformity */
 @media (max-width: 760px) {
   #items,
