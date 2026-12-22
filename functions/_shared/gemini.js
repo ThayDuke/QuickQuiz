@@ -1,5 +1,17 @@
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash';
+const FALLBACK_GEMINI_MODELS = [
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite'
+];
+
+function buildModelChain(primaryModel) {
+  return [...new Set([primaryModel, ...FALLBACK_GEMINI_MODELS].filter(Boolean))];
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8'
@@ -68,11 +80,18 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
   }
 
   const primaryModel = String(env?.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-  let res = await requestGeminiModel(primaryModel, apiKey, parts, temperature, env);
+  const modelChain = buildModelChain(primaryModel);
+  let res = null;
 
-  // Tự động fallback nếu model chính quá tải tạm thời (503) hoặc khóa khác thế hệ (404)
-  if ((res.status === 404 || res.status === 503) && primaryModel !== FALLBACK_GEMINI_MODEL) {
-    res = await requestGeminiModel(FALLBACK_GEMINI_MODEL, apiKey, parts, temperature, env);
+  for (let i = 0; i < modelChain.length; i++) {
+    res = await requestGeminiModel(modelChain[i], apiKey, parts, temperature, env);
+    if (res.ok) break;
+
+    // Chỉ fallback khi model quá tải tạm thời (503) hoặc không khả dụng theo thế hệ khóa (404)
+    if (res.status !== 404 && res.status !== 503) break;
+    if (res.status === 503 && i < modelChain.length - 1) {
+      await sleep(500);
+    }
   }
 
   if (!res.ok) {
@@ -84,6 +103,13 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
           error: 'Hạn mức của máy chủ đã hết.',
           code: 'SERVER_QUOTA_EXCEEDED'
         }, 429)
+      };
+    }
+    if (res.status === 503) {
+      return {
+        errorResponse: jsonResponse({
+          error: 'Máy chủ AI (Gemini) hiện đang quá tải tạm thời. Vui lòng thử lại sau ít phút.'
+        }, 503)
       };
     }
     return {
