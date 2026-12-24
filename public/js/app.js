@@ -287,10 +287,14 @@ function readManualDraft() {
 }
 
 function syncRestoreDraftButton() {
-  if (!btnRestoreDraft) return;
   const draft = readManualDraft();
-  btnRestoreDraft.disabled = !draft;
-  btnRestoreDraft.hidden = false;
+  if (btnRestoreDraft) {
+    btnRestoreDraft.disabled = !draft;
+    btnRestoreDraft.hidden = false;
+  }
+  if (btnClearText) {
+    btnClearText.disabled = !draft;
+  }
 }
 
 function handleSaveDraft() {
@@ -419,9 +423,8 @@ function initEventListeners() {
   btnSaveDraft?.addEventListener('click', handleSaveDraft);
   btnRestoreDraft?.addEventListener('click', handleRestoreDraft);
   btnClearText?.addEventListener('click', () => {
-    rawInput.value = '';
-    scheduleDraftSave();
-    setStatus('Đã xóa nội dung ô nhập.', 'info');
+    clearDraftStorage();
+    setStatus('Đã xóa bản nháp đã lưu.', 'info');
   });
   clearAllBtn?.addEventListener('click', () => {
     if (activeAbortController) activeAbortController.abort();
@@ -433,8 +436,7 @@ function initEventListeners() {
     editingQuestionIndex = -1;
     previewPanel.hidden = true;
     questionsContainer.innerHTML = '';
-    clearDraftStorage();
-    setStatus('Đã xóa toàn bộ dữ liệu và bản nháp.', 'info');
+    setStatus('Đã xóa toàn bộ nội dung trên màn hình (bản nháp vẫn được giữ).', 'info');
   });
 
   // Import file & Drag-Drop on textarea

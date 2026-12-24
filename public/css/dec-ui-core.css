@@ -726,6 +726,25 @@ button.action:active,
   transform: translateY(1px);
 }
 
+.btn:disabled,
+.copy-btn:disabled,
+.button:disabled,
+button.action:disabled,
+.modal-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.btn:disabled::before,
+.copy-btn:disabled::before,
+.button:disabled::before,
+button.action:disabled::before,
+.modal-btn:disabled::before {
+  opacity: 0;
+}
+
 .btn.primary,
 .button.primary,
 button.action.primary,
