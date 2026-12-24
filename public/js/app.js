@@ -31,7 +31,7 @@ let currentBranch = 'normalized'; // 'normalized' | 'ai'
 let pendingQuotaRetry = null;
 let activeAbortController = null;
 let editingQuestionIndex = -1;
-let draftSaveTimer = null;
+let hasCustomQuizTitle = false;
 
 // DOM Elements
 const quizTitle = document.getElementById('quizTitle');
@@ -47,6 +47,8 @@ const timeLimitInput = document.getElementById('timeLimitInput');
 const btnScan = document.getElementById('btnScan');
 const btnAiGenerate = document.getElementById('btnAiGenerate');
 const btnCancelAi = document.getElementById('btnCancelAi');
+const btnSaveDraft = document.getElementById('btnSaveDraft');
+const btnRestoreDraft = document.getElementById('btnRestoreDraft');
 const statusEl = document.getElementById('status');
 
 const previewPanel = document.getElementById('previewPanel');
@@ -92,7 +94,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initSettings();
   initSteppers();
   initEventListeners();
-  restoreDraft();
+  syncRestoreDraftButton();
 });
 
 function initSettings() {
@@ -240,15 +242,46 @@ function initSteppers() {
 }
 
 function scheduleDraftSave() {
-  if (draftSaveTimer) clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(saveDraftNow, 350);
+  // Đã tắt lưu nháp tự động để mỗi lần mở app/link luôn sạch dữ liệu cũ
 }
 
 function saveDraftNow() {
+  // No-op: chỉ lưu nháp khi người dùng bấm nút Lưu nháp
+}
+
+function readManualDraft() {
   try {
-    const rawText = rawInput?.value || '';
+    const raw = localStorage.getItem(STORAGE_KEY_DRAFT);
+    if (!raw) return null;
+    const draft = JSON.parse(raw);
+    // Dọn các bản nháp tự động cũ chưa có cờ manual: true
+    if (!draft || draft.v !== 1 || draft.manual !== true) {
+      localStorage.removeItem(STORAGE_KEY_DRAFT);
+      return null;
+    }
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+function syncRestoreDraftButton() {
+  if (!btnRestoreDraft) return;
+  const draft = readManualDraft();
+  btnRestoreDraft.hidden = !draft;
+}
+
+function handleSaveDraft() {
+  const rawText = rawInput?.value || '';
+  if (!rawText.trim() && currentQuestions.length === 0) {
+    setStatus('Chưa có nội dung hoặc câu hỏi để lưu nháp.', 'warning');
+    return;
+  }
+  try {
     const payload = {
       v: 1,
+      manual: true,
+      savedAt: Date.now(),
       title: quizTitle?.value || '',
       questionCount: getQuestionCount(),
       timeLimit: getTimeLimitMinutes(),
@@ -258,8 +291,47 @@ function saveDraftNow() {
       fullBankQuestions
     };
     localStorage.setItem(STORAGE_KEY_DRAFT, JSON.stringify(payload));
+    syncRestoreDraftButton();
+    const countNote = currentQuestions.length > 0 ? ` (${currentQuestions.length} câu hỏi)` : '';
+    setStatus(`Đã lưu bản nháp vào trình duyệt${countNote}.`, 'success');
   } catch {
-    // Bỏ qua nếu bộ nhớ trình duyệt đầy
+    setStatus('Không thể lưu nháp do bộ nhớ trình duyệt đầy.', 'error');
+  }
+}
+
+function handleRestoreDraft() {
+  const draft = readManualDraft();
+  if (!draft) {
+    syncRestoreDraftButton();
+    setStatus('Không tìm thấy bản nháp đã lưu.', 'warning');
+    return;
+  }
+
+  if (draft.title && quizTitle) {
+    quizTitle.value = draft.title;
+    hasCustomQuizTitle = draft.title.trim() !== '' && draft.title.trim() !== 'Bài trắc nghiệm - DEC';
+  }
+  if (Number.isFinite(draft.questionCount) && questionCountInput) {
+    questionCountInput.value = String(clampQuestionCount(draft.questionCount));
+  }
+  if (Number.isFinite(draft.timeLimit) && timeLimitInput) {
+    timeLimitInput.value = String(clampTimeLimit(draft.timeLimit));
+  }
+  if (typeof draft.rawText === 'string' && rawInput) {
+    rawInput.value = draft.rawText;
+  }
+
+  if (Array.isArray(draft.currentQuestions) && draft.currentQuestions.length > 0) {
+    currentBranch = draft.currentBranch === 'ai' ? 'ai' : 'normalized';
+    currentQuestions = draft.currentQuestions;
+    fullBankQuestions = Array.isArray(draft.fullBankQuestions) && draft.fullBankQuestions.length >= draft.currentQuestions.length
+      ? draft.fullBankQuestions
+      : [...draft.currentQuestions];
+    updatePreviewStatusHeader('Bản nháp đã lưu');
+    renderQuestionsPreview({ scroll: false });
+    setStatus(`Đã khôi phục bản nháp (${currentQuestions.length} câu hỏi).`, 'success');
+  } else {
+    setStatus('Đã khôi phục nội dung văn bản từ bản nháp.', 'info');
   }
 }
 
@@ -269,44 +341,14 @@ function clearDraftStorage() {
   } catch {
     // Ignore
   }
-}
-
-function restoreDraft() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_DRAFT);
-    if (!raw) return;
-    const draft = JSON.parse(raw);
-    if (!draft || draft.v !== 1) return;
-
-    if (draft.title && quizTitle) quizTitle.value = draft.title;
-    if (Number.isFinite(draft.questionCount) && questionCountInput) {
-      questionCountInput.value = String(clampQuestionCount(draft.questionCount));
-    }
-    if (Number.isFinite(draft.timeLimit) && timeLimitInput) {
-      timeLimitInput.value = String(clampTimeLimit(draft.timeLimit));
-    }
-    if (typeof draft.rawText === 'string' && draft.rawText && rawInput) {
-      rawInput.value = draft.rawText;
-    }
-
-    if (Array.isArray(draft.currentQuestions) && draft.currentQuestions.length > 0) {
-      currentBranch = draft.currentBranch === 'ai' ? 'ai' : 'normalized';
-      currentQuestions = draft.currentQuestions;
-      fullBankQuestions = Array.isArray(draft.fullBankQuestions) && draft.fullBankQuestions.length >= draft.currentQuestions.length
-        ? draft.fullBankQuestions
-        : [...draft.currentQuestions];
-      updatePreviewStatusHeader('Bản nháp đã lưu');
-      renderQuestionsPreview({ scroll: false });
-      setStatus(`Đã khôi phục bản nháp (${currentQuestions.length} câu hỏi).`, 'info');
-    }
-  } catch {
-    // Bỏ qua bản nháp lỗi
-  }
+  syncRestoreDraftButton();
 }
 
 function initEventListeners() {
-  quizTitle?.addEventListener('input', scheduleDraftSave);
-  rawInput?.addEventListener('input', scheduleDraftSave);
+  quizTitle?.addEventListener('input', () => {
+    const val = quizTitle.value.trim();
+    hasCustomQuizTitle = Boolean(val && val !== 'Bài trắc nghiệm - DEC');
+  });
 
   // Settings modal
   btnSettings?.addEventListener('click', () => {
@@ -351,7 +393,9 @@ function initEventListeners() {
     }
   });
 
-  // Clear buttons
+  // Draft & Clear buttons
+  btnSaveDraft?.addEventListener('click', handleSaveDraft);
+  btnRestoreDraft?.addEventListener('click', handleRestoreDraft);
   btnClearText?.addEventListener('click', () => {
     rawInput.value = '';
     scheduleDraftSave();
@@ -361,6 +405,7 @@ function initEventListeners() {
     if (activeAbortController) activeAbortController.abort();
     rawInput.value = '';
     quizTitle.value = 'Bài trắc nghiệm - DEC';
+    hasCustomQuizTitle = false;
     fullBankQuestions = [];
     currentQuestions = [];
     editingQuestionIndex = -1;
@@ -458,14 +503,19 @@ async function handleFiles(fileList) {
   await handleFile(files[0]);
 }
 
+function syncQuizTitleFromFile(file) {
+  if (!file || !quizTitle) return;
+  const baseName = file.name.replace(/\.[^/.]+$/, '');
+  if (!hasCustomQuizTitle || !quizTitle.value.trim() || quizTitle.value === 'Bài trắc nghiệm - DEC') {
+    quizTitle.value = baseName;
+  }
+}
+
 async function handleFile(file) {
   setStatus(`Đang đọc file ${file.name}...`, 'info');
   const name = file.name.toLowerCase();
 
-  const baseName = file.name.replace(/\.[^/.]+$/, '');
-  if (!quizTitle.value || quizTitle.value === 'Bài trắc nghiệm - DEC') {
-    quizTitle.value = baseName;
-  }
+  syncQuizTitleFromFile(file);
 
   try {
     if (name.endsWith('.docx')) {
@@ -580,9 +630,7 @@ async function handleImageOcr(file) {
 async function handleMultipleImagesOcr(files) {
   if (!files || files.length === 0) return;
 
-  if (!quizTitle.value || quizTitle.value === 'Bài trắc nghiệm - DEC') {
-    quizTitle.value = files[0].name.replace(/\.[^/.]+$/, '');
-  }
+  syncQuizTitleFromFile(files[0]);
 
   const collected = [];
   let imgIdx = 0;

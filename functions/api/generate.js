@@ -21,7 +21,8 @@ export async function onRequestPost({ request, env }) {
 Nhiệm vụ: Dựa vào thông tin văn bản người dùng cung cấp, hãy tạo ngân hàng ${safeCount} câu hỏi trắc nghiệm chất lượng cao.
 
 # QUY TẮC SƯ PHẠM DEC:
-- Chủ đề: ${String(topic || '').trim() || 'Theo ngữ cảnh tài liệu người dùng gửi'}.
+- BẮT BUỘC bám sát nội dung, ngôn ngữ và kiến thức trong "VĂN BẢN NGUỒN CỦA NGƯỜI DÙNG" bên dưới; nếu chủ đề tham khảo khác với văn bản nguồn, LUÔN ưu tiên tuyệt đối văn bản nguồn.
+- Chủ đề tham khảo (chỉ dùng hỗ trợ nếu phù hợp với văn bản nguồn): ${String(topic || '').trim() || 'Theo ngữ cảnh tài liệu người dùng gửi'}.
 - Tone: thân thiện, sư phạm, khích lệ.
 - Mỗi câu trắc nghiệm có ĐÚNG 4 đáp án (tuyệt đối không tạo 5 đáp án).
 - TẤT CẢ 4 đáp án trong cùng một câu hỏi PHẢI hoàn toàn khác nhau về nội dung; TUYỆT ĐỐI KHÔNG được trùng lặp, giống hệt nhau hoặc chỉ khác dấu câu/chữ hoa.
