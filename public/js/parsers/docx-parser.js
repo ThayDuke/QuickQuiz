@@ -75,12 +75,12 @@ export function extractMarkedTextFromDocxHtml(html) {
   for (const block of blocks) {
     if (block.tagName === 'TR') {
       const cells = Array.from(block.querySelectorAll('th, td'))
-        .map((cell) => serializeNodeWithMarks(cell).replace(/\s+/g, ' ').trim())
+        .map((cell) => serializeNodeWithMarks(cell).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim())
         .filter(Boolean);
       if (cells.length > 0) lines.push(cells.join('\t'));
       continue;
     }
-    const line = serializeNodeWithMarks(block).replace(/[ \t]+/g, ' ').trim();
+    const line = serializeNodeWithMarks(block).replace(/\u00a0/g, ' ').trim();
     if (line) lines.push(line);
   }
 

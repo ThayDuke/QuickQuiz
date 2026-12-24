@@ -513,36 +513,114 @@ function detectOptionEmphasisLevel(rawLine, optBodyPlain) {
   return 1;
 }
 
-function splitInlineOptionSegments(line) {
-  // Nhận diện nhiều phương án nằm trên cùng 1 dòng (ví dụ: "A. Pen   B. Book   C. Desk   D. Chair")
-  const inlineRegex = /(?:^|\s{2,}|\t)((?:\[\[MARK\]\])?[*]?\[?[A-F]\]?[.:)](?:\[\[\/MARK\]\])?)\s+/gi;
+const ABBREV_BEFORE_MARKER_RE = /\b(?:mr|mrs|ms|dr|prof|st|vs|etc|e\.g|i\.e|u\.s)\.\s+$/i;
+
+function extractMarkerLetter(marker) {
+  return stripFormattingMarks(marker).replace(/[^A-Fa-f]/g, '').toUpperCase();
+}
+
+function collectInlineOptionMatches(line, separatorRegexSource) {
+  const inlineRegex = new RegExp(
+    `(?:^|${separatorRegexSource})((?:\\[\\[MARK\\]\\])?[*]?\\[?[A-F]\\]?[.:)](?:\\[\\[\\/MARK\\]\\])?)\\s+`,
+    'gi'
+  );
   const matches = [];
   let match;
   while ((match = inlineRegex.exec(line)) !== null) {
     const markerOffset = match.index + match[0].indexOf(match[1]);
     matches.push({
       marker: match[1],
+      letter: extractMarkerLetter(match[1]),
       start: markerOffset,
       contentStart: match.index + match[0].length
     });
   }
+  return matches;
+}
 
+function buildSequentialOptionSegments(line, matches, strictSpacing) {
   if (matches.length < 2 || matches[0].start !== 0) {
     return null;
   }
 
-  const letters = matches.map((m) => stripFormattingMarks(m.marker).replace(/[^A-Fa-f]/g, '').toUpperCase());
-  const isSequential = letters.every(
-    (letter, idx) => idx === 0 || letter.charCodeAt(0) === letters[idx - 1].charCodeAt(0) + 1
-  );
-  if (!isSequential || !['A', 'C', 'E'].includes(letters[0])) {
+  const firstLetter = matches[0].letter;
+  if (!['A', 'C', 'E'].includes(firstLetter)) {
     return null;
   }
 
-  return matches.map((m, idx) => {
-    const end = idx + 1 < matches.length ? matches[idx + 1].start : line.length;
+  const chosen = [matches[0]];
+  for (let i = 1; i < matches.length; i++) {
+    const candidate = matches[i];
+    const prev = chosen[chosen.length - 1];
+    if (candidate.letter.charCodeAt(0) !== prev.letter.charCodeAt(0) + 1) {
+      continue;
+    }
+    if (!strictSpacing) {
+      const beforeMarker = line.slice(prev.contentStart, candidate.start);
+      if (!beforeMarker.trim() || ABBREV_BEFORE_MARKER_RE.test(beforeMarker)) {
+        continue;
+      }
+    }
+    chosen.push(candidate);
+  }
+
+  if (chosen.length < 2) {
+    return null;
+  }
+
+  return chosen.map((m, idx) => {
+    const end = idx + 1 < chosen.length ? chosen[idx + 1].start : line.length;
     return `${m.marker} ${line.slice(m.contentStart, end).trim()}`;
   });
+}
+
+function splitInlineOptionSegments(line) {
+  // Ưu tiên 1: Nhiều phương án cách nhau bằng tab hoặc >= 2 khoảng trắng (độ tin cậy cao nhất)
+  const strictMatches = collectInlineOptionMatches(line, '\\s{2,}|\\t');
+  const strictSegments = buildSequentialOptionSegments(line, strictMatches, true);
+  if (strictSegments) {
+    return strictSegments;
+  }
+
+  // Ưu tiên 2 (Fallback): Dữ liệu bị mất tab/khoảng trắng (chỉ còn 1 dấu cách) nhưng vẫn có chuỗi A/B/C/D tuần tự
+  const looseMatches = collectInlineOptionMatches(line, '\\s+');
+  return buildSequentialOptionSegments(line, looseMatches, false);
+}
+
+function expandExamLine(line) {
+  const plain = stripFormattingMarks(line).trim();
+  const qHeaderMatch = plain.match(
+    /^(?:(?:câu\s*hỏi|câu|question|q|bài)\s*(\d+)[.:)\s]+|(\d+)[.:)]\s*(?!\d))(.*)$/i
+  );
+
+  if (qHeaderMatch) {
+    const qNum = qHeaderMatch[1] || qHeaderMatch[2];
+    const restPlain = (qHeaderMatch[3] || '').trim();
+    if (restPlain) {
+      // Tìm phần rest trong chuỗi gốc (bảo toàn [[MARK]])
+      const restIdx = line.indexOf(restPlain);
+      const rawRest = restIdx !== -1 ? line.slice(restIdx).trim() : restPlain;
+
+      // Trường hợp "36. A. into B. on C. at D. from" hoặc "13.A. tourist B. puppet..."
+      const directSplit = splitInlineOptionSegments(rawRest);
+      if (directSplit) {
+        return [`${qNum}.`, ...directSplit];
+      }
+
+      // Trường hợp "36. Choose the best answer: A. into B. on..."
+      const inlineStartMatch = rawRest.match(/\s+((?:\[\[MARK\]\])?[*]?\[?A\]?[.:)](?:\[\[\/MARK\]\])?\s+)/i);
+      if (inlineStartMatch && inlineStartMatch.index !== undefined) {
+        const stemPart = rawRest.slice(0, inlineStartMatch.index).trim();
+        const optsPart = rawRest.slice(inlineStartMatch.index).trim();
+        const tailSplit = splitInlineOptionSegments(optsPart);
+        if (stemPart && tailSplit) {
+          return [`${qNum}. ${stemPart}`, ...tailSplit];
+        }
+      }
+    }
+  }
+
+  return splitInlineOptionSegments(line) || [line];
 }
 
 function extractAnswerKeyPairsFromLine(line) {
@@ -570,12 +648,7 @@ function parseExamStyleText(text) {
   const expandedLines = [];
 
   for (const line of rawLines) {
-    const splitOpts = splitInlineOptionSegments(line);
-    if (splitOpts) {
-      expandedLines.push(...splitOpts);
-    } else {
-      expandedLines.push(line);
-    }
+    expandedLines.push(...expandExamLine(line));
   }
 
   const rawQuestions = [];
@@ -583,7 +656,8 @@ function parseExamStyleText(text) {
   let inAnswerKeySection = false;
 
   const answerSectionHeading = /^(?:bảng\s+đáp\s+án|đáp\s+án\s+đề|answer\s+key|keys?)\s*[:.]?$/i;
-  const qStartPattern = /^(?:câu\s*hỏi|câu|question|q|bài)\s*(\d+)[.:)\s]+(.*)$|^(\d+)[.:)]\s+(.*)$/i;
+  const examSectionHeading = /^(?:(?:I|II|III|IV|V|VI|VII|VIII|IX|X)[.:)]\s+[A-ZÀ-Ỹ]|(?:part|section|task|phần)\s+[A-Z0-9IVX]+(?:[.:)\s]|$))/;
+  const qStartPattern = /^(?:câu\s*hỏi|câu|question|q|bài)\s*(\d+)[.:)\s]+(.*)$|^(\d+)[.:)]\s*(?!\d)(.*)$/i;
   const optPattern = /^([*]?\[?[A-F]\]?[.:)]|[*][A-F])\s+(.*)$/i;
   const answerPattern = /^(?:đáp\s*án|answer|key|đ\/a|da)\s*[:.-]?\s*([A-F])\b/i;
   const expPattern = /^(?:giải\s*thích|explanation|hd|hướng\s*dẫn|lời\s*giải)\s*[:.-]?\s*(.*)$/i;
@@ -605,6 +679,11 @@ function parseExamStyleText(text) {
     if (answerSectionHeading.test(line)) {
       flushCurrent();
       inAnswerKeySection = true;
+      continue;
+    }
+
+    if (examSectionHeading.test(line) || /\(\s*\d+(?:[.,]\d+)?\s*(?:points?|pts?|điểm)\s*\)\s*$/i.test(line)) {
+      flushCurrent();
       continue;
     }
 
@@ -677,6 +756,14 @@ function parseExamStyleText(text) {
       }
 
       const letter = rawMarker.replace(/[^A-F]/g, '');
+      const prevLetter = currentQ.options.length > 0
+        ? currentQ.options[currentQ.options.length - 1].letter
+        : '';
+      // Nếu đã có đáp án (vd D.) mà gặp lại A./B. (thường là tiêu đề phần mới như "B. Choose..." hoặc "A. Rewrite...") -> kết thúc câu hiện tại
+      if (prevLetter && letter.charCodeAt(0) <= prevLetter.charCodeAt(0)) {
+        flushCurrent();
+        continue;
+      }
       currentQ.options.push({
         letter,
         text: optText,
@@ -814,6 +901,8 @@ export function normalizeDecQuestions(questions) {
 }
 
 const SHUFFLE_SENSITIVE_PATTERN = /\b(?:ca\s+[a-f]\s*(?:,|va|&)\s*[a-f]|[a-f]\s*(?:,|va|&)\s*[a-f]\s+deu\s+(?:dung|sai)|tat\s+ca\s+(?:cac\s+)?(?:phuong\s+an|dap\s+an|lua\s+chon)?\s*tren|tat\s+ca\s+deu\s+(?:dung|sai)|both\s+[a-f]\s+(?:and|&)\s+[a-f]|all\s+of\s+the\s+above|none\s+of\s+the\s+above)\b/;
+const MERGED_OPTION_HINT_RE = /\s+[B-F][.:)]\s+\S/;
+const PLACEHOLDER_QUESTION_RE = /^Câu hỏi \d+$/i;
 
 function foldForMatch(text) {
   return String(text ?? '')
@@ -842,9 +931,14 @@ export function validateQuestionBank(questions) {
     const seenOpts = new Set();
     let hasDupOpt = false;
     let hasShuffleSensitive = false;
+    let hasMergedHint = false;
 
     for (const opt of opts) {
-      const folded = foldForMatch(opt?.text);
+      const rawOptText = String(opt?.text ?? '').trim();
+      if (MERGED_OPTION_HINT_RE.test(rawOptText)) {
+        hasMergedHint = true;
+      }
+      const folded = foldForMatch(rawOptText);
       if (!folded) continue;
       if (seenOpts.has(folded)) {
         hasDupOpt = true;
@@ -856,6 +950,9 @@ export function validateQuestionBank(questions) {
       }
     }
 
+    if (hasMergedHint) {
+      warnings.push('Nghi ngờ có phương án bị gộp chung (chứa nhãn B./C./D. bên trong) — vui lòng kiểm tra lại.');
+    }
     if (hasDupOpt) {
       warnings.push('Có phương án bị trùng nội dung trong câu này.');
     }
@@ -863,7 +960,12 @@ export function validateQuestionBank(questions) {
       warnings.push('Có phương án phụ thuộc thứ tự ("Cả A và B" / "Tất cả trên") — dễ sai khi xáo trộn đáp án.');
     }
 
-    const foldedQ = foldForMatch(q?.q);
+    const rawQText = String(q?.q ?? '').trim();
+    if (PLACEHOLDER_QUESTION_RE.test(rawQText)) {
+      warnings.push('Câu hỏi thiếu nội dung đề bài (có thể thuộc bài đọc điền từ) — cần kiểm tra lại.');
+    }
+
+    const foldedQ = foldForMatch(rawQText);
     if (foldedQ) {
       if (seenQuestions.has(foldedQ)) {
         warnings.push('Nội dung câu hỏi bị trùng với câu khác trong danh sách.');
@@ -882,6 +984,47 @@ export function validateQuestionBank(questions) {
     totalWarnings,
     affectedCount: warningsByIndex.size,
     warningsByIndex
+  };
+}
+
+export function assessScanConfidence(questions, validationReport = null) {
+  const list = Array.isArray(questions) ? questions : [];
+  const total = list.length;
+  if (total === 0) {
+    return {
+      needsAiAssist: false,
+      placeholderQuestionCount: 0,
+      missingAnswerCount: 0,
+      warningCount: 0,
+      reasons: []
+    };
+  }
+
+  const report = validationReport || validateQuestionBank(list);
+  const placeholderQuestionCount = list.reduce(
+    (acc, q) => acc + (PLACEHOLDER_QUESTION_RE.test(String(q?.q ?? '').trim()) ? 1 : 0),
+    0
+  );
+  const missingAnswerCount = countMissingAnswers(list);
+  const warningCount = report.affectedCount || 0;
+
+  const reasons = [];
+  if (placeholderQuestionCount > 0) {
+    reasons.push(`${placeholderQuestionCount} câu thiếu nội dung đề bài (có thể thuộc bài đọc điền từ)`);
+  }
+  if (missingAnswerCount / total >= 0.5) {
+    reasons.push(`${missingAnswerCount}/${total} câu chưa có đáp án đúng`);
+  }
+  if (warningCount > 0 && warningCount / total >= 0.2) {
+    reasons.push(`${warningCount} câu có cảnh báo cấu trúc/logic`);
+  }
+
+  return {
+    needsAiAssist: reasons.length > 0,
+    placeholderQuestionCount,
+    missingAnswerCount,
+    warningCount,
+    reasons
   };
 }
 

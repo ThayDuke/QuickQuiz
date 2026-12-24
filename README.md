@@ -15,7 +15,7 @@
   - Hỗ trợ nhập trực tiếp mảng JSON / JS items theo chuẩn DEC.
 - **Cơ chế Fallback AI có kiểm soát:**
   - Khi dữ liệu không có cấu trúc trắc nghiệm rõ ràng, hệ thống hiển thị cảnh báo và xin phê duyệt sử dụng AI để tự động sinh 10 câu trắc nghiệm chuẩn sư phạm DEC.
-- **Đóng gói chuẩn QTemp.html:**
+- **Đóng gói chuẩn QQTemp.html:**
   - Sử dụng template độc lập của DEC, nhúng toàn bộ CSS, JS, font Be Vietnam Pro và icon FontAwesome inline.
 - **Xuất bản tức thì:**
   - 📥 **Tải về máy:** File `.html` chạy offline 100% không cần mạng hay server.

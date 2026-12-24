@@ -5,6 +5,7 @@ import {
   detectExcelSchema,
   extractQuestionsBySchema,
   validateQuestionBank,
+  assessScanConfidence,
   splitTextIntoAiChunks,
   buildRepresentativeAiExcerpt
 } from '../public/js/scanner/rule-scanner.js';
@@ -147,4 +148,94 @@ test('splitTextIntoAiChunks and buildRepresentativeAiExcerpt split long text cle
   const excerpt = buildRepresentativeAiExcerpt(longText, 15000);
   assert.ok(excerpt.length <= 15000);
   assert.ok(excerpt.includes('...'));
+});
+
+test('Text scanner splits inline A/B and C/D options even when separated by a single space', () => {
+  const input = `32. What food should we avoid eating?
+A. Vegetables B. Fruits
+C. Fast food D. Balanced food`;
+
+  const result = scanQuestionsFromText(input);
+  assert.equal(result.hasStructure, true);
+  assert.equal(result.questions.length, 1);
+  assert.deepEqual(
+    result.questions[0].a.map((o) => o.text),
+    ['Vegetables', 'Fruits', 'Fast food', 'Balanced food']
+  );
+});
+
+test('Text scanner separates question number from inline options on the same line', () => {
+  const input = `13.A. tourist B. puppet C. region D. prefer
+36. A. into\tB. on\tC. at\tD. from`;
+
+  const result = scanQuestionsFromText(input);
+  assert.equal(result.hasStructure, true);
+  assert.equal(result.questions.length, 2);
+  assert.deepEqual(
+    result.questions[0].a.map((o) => o.text),
+    ['tourist', 'puppet', 'region', 'prefer']
+  );
+  assert.deepEqual(
+    result.questions[1].a.map((o) => o.text),
+    ['into', 'on', 'at', 'from']
+  );
+});
+
+test('Text scanner does not false-split abbreviations inside single-spaced inline options', () => {
+  const input = `1. Who wrote the report?
+A. Mr. B. Smith   B. Ms. C. Brown   C. Dr. D. Lee   D. Prof. E. Tan`;
+
+  const result = scanQuestionsFromText(input);
+  assert.equal(result.hasStructure, true);
+  assert.equal(result.questions.length, 1);
+  assert.deepEqual(
+    result.questions[0].a.map((o) => o.text),
+    ['Mr. B. Smith', 'Ms. C. Brown', 'Dr. D. Lee', 'Prof. E. Tan']
+  );
+});
+
+test('validateQuestionBank flags suspected merged option markers', () => {
+  const report = validateQuestionBank([
+    {
+      q: 'What food should we avoid eating?',
+      a: [
+        { text: 'Vegetables B. Fruits', correct: true },
+        { text: 'Fast food D. Balanced food' }
+      ]
+    }
+  ]);
+  assert.equal(report.affectedCount, 1);
+  assert.match(report.warningsByIndex.get(0)[0], /bị gộp chung/);
+});
+
+test('Text scanner stops option capture at Roman-numeral or scored section headings', () => {
+  const input = `40. A. master\tB. eat\tC. buy\tD. sell
+IV. WRITING (2.0 points)
+A. Rewrite the second sentence so that it has a similar meaning to the first one.`;
+
+  const result = scanQuestionsFromText(input);
+  assert.equal(result.hasStructure, true);
+  assert.equal(result.questions.length, 1);
+  assert.deepEqual(
+    result.questions[0].a.map((o) => o.text),
+    ['master', 'eat', 'buy', 'sell']
+  );
+});
+
+test('validateQuestionBank and assessScanConfidence flag placeholder Cloze questions and missing answers', () => {
+  const clean = [
+    { q: '2 + 2 = ?', a: [{ text: '4', correct: true }, { text: '3' }, { text: '5' }, { text: '6' }] }
+  ];
+  assert.equal(assessScanConfidence(clean).needsAiAssist, false);
+
+  const noisy = [
+    { q: 'Câu hỏi 40', a: [{ text: 'master' }, { text: 'eat' }, { text: 'buy' }, { text: 'sell' }], missingAnswer: true }
+  ];
+  const validation = validateQuestionBank(noisy);
+  assert.match(validation.warningsByIndex.get(0)[0], /thiếu nội dung đề bài/);
+
+  const confidence = assessScanConfidence(noisy, validation);
+  assert.equal(confidence.needsAiAssist, true);
+  assert.equal(confidence.placeholderQuestionCount, 1);
+  assert.equal(confidence.missingAnswerCount, 1);
 });

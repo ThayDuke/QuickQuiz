@@ -1,4 +1,4 @@
-import { escapeHtml, renderQuizTemplateHtml } from '../../public/js/generator/qtemp-builder.js';
+import { escapeHtml, renderQuizTemplateHtml } from '../../public/js/generator/qqtemp-builder.js';
 
 let workerCachedTemplate = null;
 
@@ -16,12 +16,12 @@ const QUIZ_CSP = [
 
 const LEGACY_HTML_CSP = `${QUIZ_CSP}; sandbox allow-scripts`;
 
-async function getQTempFromAssets(request, env) {
+async function getQQTempFromAssets(request, env) {
   if (workerCachedTemplate) return workerCachedTemplate;
-  const assetUrl = new URL('/templates/QTemp.html', request.url);
+  const assetUrl = new URL('/templates/QQTemp.html', request.url);
   const res = env.ASSETS ? await env.ASSETS.fetch(assetUrl) : await fetch(assetUrl);
   if (!res.ok) {
-    throw new Error('Không thể nạp template QTemp.html từ hệ thống.');
+    throw new Error('Không thể nạp template QQTemp.html từ hệ thống.');
   }
   workerCachedTemplate = await res.text();
   return workerCachedTemplate;
@@ -91,7 +91,7 @@ export async function onRequestGet({ request, params, env }) {
   if (trimmed.startsWith('{')) {
     try {
       const payload = JSON.parse(trimmed);
-      const template = await getQTempFromAssets(request, env);
+      const template = await getQQTempFromAssets(request, env);
       const renderedHtml = renderQuizTemplateHtml(
         template,
         payload.title || 'DEC Quiz',

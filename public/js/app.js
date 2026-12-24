@@ -9,10 +9,11 @@ import {
   isQuestionAnswered,
   countMissingAnswers,
   validateQuestionBank,
+  assessScanConfidence,
   splitTextIntoAiChunks,
   buildRepresentativeAiExcerpt
 } from './scanner/rule-scanner.js';
-import { buildStandaloneQuizHtml, escapeHtml } from './generator/qtemp-builder.js';
+import { buildStandaloneQuizHtml, escapeHtml } from './generator/qqtemp-builder.js';
 
 const STORAGE_KEY_API = 'qq_gemini_key';
 const STORAGE_KEY_DRAFT = 'qq_draft_v1';
@@ -55,6 +56,7 @@ const previewPanel = document.getElementById('previewPanel');
 const questionCountBadge = document.getElementById('questionCountBadge');
 const previewSubtitle = document.getElementById('previewSubtitle');
 const questionsContainer = document.getElementById('questionsContainer');
+const btnAiNormalize = document.getElementById('btnAiNormalize');
 const btnAiTopUp = document.getElementById('btnAiTopUp');
 const topUpTargetSpan = document.getElementById('topUpTargetSpan');
 const btnPlayNow = document.getElementById('btnPlayNow');
@@ -460,6 +462,7 @@ function initEventListeners() {
   // Branch triggers
   btnScan?.addEventListener('click', () => handleScan());
   btnAiGenerate?.addEventListener('click', () => generateQuestionsWithAi(getQuestionCount(), false));
+  btnAiNormalize?.addEventListener('click', () => generateQuestionsWithAi(getQuestionCount(), false, 'normalize_exam'));
   btnAiTopUp?.addEventListener('click', handleAiTopUp);
 
   btnAiAccept?.addEventListener('click', () => {
@@ -901,7 +904,15 @@ function applyNormalizedBank(questions, sourceLabel) {
 function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
   const targetN = getQuestionCount();
   const missingCount = countMissingAnswers(currentQuestions);
+  const bankTotal = fullBankQuestions.length;
+  const bankMissing = countMissingAnswers(fullBankQuestions);
+  const bankValid = Math.max(0, bankTotal - bankMissing);
   const validation = validateQuestionBank(currentQuestions);
+  const confidence = assessScanConfidence(currentQuestions, validation);
+
+  if (btnAiNormalize) {
+    btnAiNormalize.hidden = !(currentBranch === 'normalized' && confidence.needsAiAssist && rawInput.value.trim());
+  }
 
   if (currentBranch === 'normalized' && currentQuestions.length < targetN) {
     btnAiTopUp.hidden = false;
@@ -918,8 +929,12 @@ function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
     ? ` ⚠️ Còn ${missingCount} câu chưa rõ đáp án đúng — hãy bấm trực tiếp vào phương án đúng bên dưới.`
     : ' Bấm vào phương án bất kỳ để đổi đáp án đúng hoặc bấm Sửa/Xóa.';
 
-  if (fullBankQuestions.length > currentQuestions.length) {
-    previewSubtitle.textContent = `${sourceLabel}: Lấy ngẫu nhiên ${currentQuestions.length}/${fullBankQuestions.length} câu.${missingNote}${warnNote}`;
+  const bankValidNote = bankMissing > 0
+    ? ` (ngân hàng có ${bankValid}/${bankTotal} câu hợp lệ)`
+    : '';
+
+  if (bankTotal > currentQuestions.length) {
+    previewSubtitle.textContent = `${sourceLabel}: Lấy ngẫu nhiên ${currentQuestions.length}/${bankTotal} câu${bankValidNote}.${missingNote}${warnNote}`;
   } else {
     previewSubtitle.textContent = `${sourceLabel}: ${currentQuestions.length} câu hỏi.${missingNote}${warnNote}`;
   }
@@ -937,7 +952,10 @@ function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
     setStatus(msg, 'warning');
     showToast(msg, 'warning', 3800);
   } else {
-    const msg = `Sẵn sàng ${currentQuestions.length} câu hỏi hợp lệ.`;
+    const skippedNote = bankTotal > currentQuestions.length && bankMissing > 0
+      ? ` (đã ưu tiên bỏ qua ${bankMissing} câu thiếu đáp án trong ngân hàng)`
+      : '';
+    const msg = `Sẵn sàng ${currentQuestions.length} câu hỏi hợp lệ${skippedNote}.`;
     setStatus(msg, 'success');
     showToast(msg, 'success');
   }
@@ -953,7 +971,7 @@ async function handleAiTopUp() {
   await generateQuestionsWithAi(missing, true);
 }
 
-async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
+async function generateQuestionsWithAi(totalNeeded, isTopUp = false, mode = 'generate') {
   const text = rawInput.value.trim();
   if (!text) {
     setStatus('Chưa có văn bản nguồn để AI tạo câu hỏi.', 'error');
@@ -984,6 +1002,7 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
     currentBranch = 'ai';
     currentQuestions = [...collected];
     fullBankQuestions = [...collected];
+    if (btnAiNormalize) btnAiNormalize.hidden = true;
     btnAiTopUp.hidden = collected.length >= getQuestionCount();
     previewSubtitle.textContent = subtitleText;
     renderQuestionsPreview({ scroll: batchIdx === 0 });
@@ -994,7 +1013,9 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
     const controller = beginAbortableTask();
     const initialPct = Math.round((collected.length / totalGoal) * 100);
     showProgressAlert({
-      title: isTopUp ? 'AI đang bổ sung câu hỏi' : 'AI đang tạo bộ câu hỏi',
+      title: isTopUp
+        ? 'AI đang bổ sung câu hỏi'
+        : (mode === 'normalize_exam' ? 'AI đang chuẩn hóa & giải đề thi' : 'AI đang tạo bộ câu hỏi'),
       message: `Đang khởi tạo ${batches.length} đợt xử lý (${collected.length}/${totalGoal} câu)...`,
       percent: initialPct,
       label: `${collected.length}/${totalGoal} câu`,
@@ -1029,7 +1050,8 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
             questionCount: batchCount,
             customApiKey: getCustomApiKey(),
             topic: quizTitle.value.trim(),
-            existingQuestions: collected.map((item) => item.q)
+            existingQuestions: collected.map((item) => item.q),
+            mode
           })
         });
 
@@ -1372,7 +1394,7 @@ async function handlePlayNow() {
   try {
     const title = quizTitle.value.trim() || 'DEC Quiz';
     const timeLimitMinutes = getTimeLimitMinutes();
-    const html = await buildStandaloneQuizHtml(title, currentQuestions, { timeLimitMinutes });
+    const html = await buildStandaloneQuizHtml(title, currentQuestions, { timeLimitMinutes, freshSession: true });
     quizRunnerFrame.srcdoc = html;
     quizRunnerOverlay.hidden = false;
   } catch (err) {
@@ -1556,13 +1578,22 @@ async function handlePublish() {
   }
 }
 
-function sampleRandomQuestions(bank, count) {
-  const pool = [...bank];
+function shuffleItems(items) {
+  const pool = [...items];
   for (let i = pool.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  return pool.slice(0, count);
+  return pool;
+}
+
+function sampleRandomQuestions(bank, count) {
+  const validPool = shuffleItems(bank.filter(isQuestionAnswered));
+  if (validPool.length >= count) {
+    return validPool.slice(0, count);
+  }
+  const missingPool = shuffleItems(bank.filter((q) => !isQuestionAnswered(q)));
+  return [...validPool, ...missingPool].slice(0, count);
 }
 
 function beginAbortableTask() {
@@ -1583,7 +1614,7 @@ function endAbortableTask(controller) {
 }
 
 function setBusyState(isBusy, canAbort = false) {
-  [btnScan, btnAiGenerate, btnAiTopUp, importBankBtn, btnPublish, btnPlayNow, btnDownloadHtml].forEach((el) => {
+  [btnScan, btnAiGenerate, btnAiNormalize, btnAiTopUp, importBankBtn, btnPublish, btnPlayNow, btnDownloadHtml].forEach((el) => {
     if (el) el.disabled = isBusy;
   });
   if (btnCancelAi) {

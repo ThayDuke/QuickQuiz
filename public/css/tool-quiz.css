@@ -219,7 +219,7 @@ body[data-theme="elegant"] .config-label {
   margin-top: 2px;
 }
 
-/* === QuickQuiz Standalone Shell (matches ToolQuiz/QTemp centered layout) === */
+/* === QuickQuiz Standalone Shell (matches ToolQuiz/QQTemp centered layout) === */
 body {
   min-height: 100dvh;
   display: flex;

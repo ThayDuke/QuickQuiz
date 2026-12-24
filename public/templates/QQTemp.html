@@ -81,8 +81,6 @@ html,body,button,input,select,textarea{font-family:var(--dec-font-family-offline
                 <button id="reset-btn" class="btn is-initially-hidden" type="button">Làm lại</button>
             </div>
         </div>
-
-        <footer class="dec-footer">Bản quyền thuộc về DEC - thầy Đức tiếng Anh - 0966939583</footer>
     </div>
 
     <script>// --- DUKEGEM QUESTION BANK
@@ -300,6 +298,7 @@ navTo(index);
 // --- CONFIG & STATE ---
 const DEFAULT_QUESTION_COUNT = 20;
 const QUIZ_TIME_LIMIT_MINUTES = 0;
+const FRESH_QUIZ_SESSION = false;
 const PASSING_RATE = 0.8;
 const DESKTOP_PROGRESS_RADIUS = 10;
 const COMPACT_PROGRESS_RADIUS = 4;
@@ -373,7 +372,7 @@ function getSessionKey() {
 return `dec_quiz_session_v2:${location.pathname}:${getBankSignature()}`;
 }
 function readQuizSession() {
-if (dynamicQuizState.enabled) return null;
+if (FRESH_QUIZ_SESSION || dynamicQuizState.enabled) return null;
 try {
 const session = JSON.parse(localStorage.getItem(getSessionKey()) || 'null');
 if (!session || session.version !== 2 || session.bankSignature !== getBankSignature()) return null;
@@ -395,7 +394,7 @@ return null;
 }
 }
 function saveQuizSession() {
-if (dynamicQuizState.enabled || !quizState.mode || quizState.isFinished || quizState.questions.length === 0) return;
+if (FRESH_QUIZ_SESSION || dynamicQuizState.enabled || !quizState.mode || quizState.isFinished || quizState.questions.length === 0) return;
 const session = {
 version: 2,
 bankSignature: getBankSignature(),

@@ -1,9 +1,9 @@
 /**
- * QuickQuiz QTemp Builder
- * Đóng gói câu hỏi chuẩn DEC vào template QTemp.html độc lập (dùng chung cho Browser & Edge Worker)
+ * QuickQuiz QQTemp Builder
+ * Đóng gói câu hỏi chuẩn DEC vào template QQTemp.html độc lập (dùng chung cho Browser & Edge Worker)
  */
 
-let cachedQTempHtml = null;
+let cachedQQTempHtml = null;
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -24,7 +24,7 @@ export function serializeForInlineScript(data) {
 
 export function renderQuizTemplateHtml(template, title, questions, options = {}) {
   if (typeof template !== 'string' || !template.trim()) {
-    throw new Error('Nội dung template QTemp.html trống hoặc không hợp lệ.');
+    throw new Error('Nội dung template QQTemp.html trống hoặc không hợp lệ.');
   }
 
   const safeQuestions = Array.isArray(questions) ? questions : [];
@@ -32,11 +32,12 @@ export function renderQuizTemplateHtml(template, title, questions, options = {})
   const safeTitle = escapeHtml(quizTitle);
   const questionCount = safeQuestions.length;
   const timeLimitMinutes = Math.max(0, Math.min(999, Math.round(Number(options.timeLimitMinutes) || 0)));
+  const freshSession = Boolean(options.freshSession);
   const questionBankJson = serializeForInlineScript(safeQuestions);
 
   const bankRegex = /\b(?:const|let|var)\s+fullQuestionBank\s*=\s*\[[\s\S]*?\];/;
   if (!bankRegex.test(template)) {
-    throw new Error('Template QTemp thiếu placeholder fullQuestionBank.');
+    throw new Error('Template QQTemp thiếu placeholder fullQuestionBank.');
   }
 
   let output = template;
@@ -52,6 +53,10 @@ export function renderQuizTemplateHtml(template, title, questions, options = {})
     () => `const QUIZ_TIME_LIMIT_MINUTES = ${timeLimitMinutes};`
   );
   output = output.replace(
+    /\bconst\s+FRESH_QUIZ_SESSION\s*=\s*(?:true|false)\s*;/,
+    () => `const FRESH_QUIZ_SESSION = ${freshSession};`
+  );
+  output = output.replace(
     /\bconst\s+TOTAL_QUESTIONS\s*=\s*\d+\s*;/,
     () => `const TOTAL_QUESTIONS = ${questionCount};`
   );
@@ -61,13 +66,13 @@ export function renderQuizTemplateHtml(template, title, questions, options = {})
 }
 
 export async function buildStandaloneQuizHtml(title, questions, options = {}) {
-  if (!cachedQTempHtml) {
-    const res = await fetch('./templates/QTemp.html');
+  if (!cachedQQTempHtml) {
+    const res = await fetch('./templates/QQTemp.html');
     if (!res.ok) {
-      throw new Error('Không thể tải template QTemp.html');
+      throw new Error('Không thể tải template QQTemp.html');
     }
-    cachedQTempHtml = await res.text();
+    cachedQQTempHtml = await res.text();
   }
 
-  return renderQuizTemplateHtml(cachedQTempHtml, title, questions, options);
+  return renderQuizTemplateHtml(cachedQQTempHtml, title, questions, options);
 }
