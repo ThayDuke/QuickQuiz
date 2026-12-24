@@ -83,8 +83,27 @@ const customApiKeyInput = document.getElementById('customApiKeyInput');
 const publishModal = document.getElementById('publishModal');
 const publishedUrlInput = document.getElementById('publishedUrlInput');
 const btnCopyUrl = document.getElementById('btnCopyUrl');
+const btnRevokeUrl = document.getElementById('btnRevokeUrl');
 const btnOpenQuiz = document.getElementById('btnOpenQuiz');
 const btnClosePublishModal = document.getElementById('btnClosePublishModal');
+
+const statusAlertModal = document.getElementById('statusAlertModal');
+const statusAlertIcon = document.getElementById('statusAlertIcon');
+const statusAlertTitle = document.getElementById('statusAlertTitle');
+const statusAlertMessage = document.getElementById('statusAlertMessage');
+const statusProgressBox = document.getElementById('statusProgressBox');
+const statusProgressLabel = document.getElementById('statusProgressLabel');
+const statusProgressPercent = document.getElementById('statusProgressPercent');
+const statusProgressTrack = statusProgressBox?.querySelector('.qq-progress-track');
+const statusProgressFill = document.getElementById('statusProgressFill');
+const btnStatusAbort = document.getElementById('btnStatusAbort');
+const btnStatusClose = document.getElementById('btnStatusClose');
+const toastContainer = document.getElementById('toastContainer');
+
+const LAST_PUBLISH_STORAGE_KEY = 'qq_last_published_v1';
+let lastPublishedCache = null;
+let statusAutoCloseTimer = null;
+let isStatusTaskRunning = false;
 
 const quizRunnerOverlay = document.getElementById('quizRunnerOverlay');
 const quizRunnerFrame = document.getElementById('quizRunnerFrame');
@@ -268,7 +287,8 @@ function readManualDraft() {
 function syncRestoreDraftButton() {
   if (!btnRestoreDraft) return;
   const draft = readManualDraft();
-  btnRestoreDraft.hidden = !draft;
+  btnRestoreDraft.disabled = !draft;
+  btnRestoreDraft.hidden = false;
 }
 
 function handleSaveDraft() {
@@ -474,8 +494,30 @@ function initEventListeners() {
     try {
       await navigator.clipboard.writeText(publishedUrlInput.value);
       setStatus('Đã sao chép link bài thi vào clipboard!', 'success');
+      showToast('Đã sao chép link bài thi vào clipboard!', 'success');
     } catch {
       setStatus('Không thể tự động sao chép, hãy bấm Ctrl+C.', 'warning');
+      showToast('Không thể tự động sao chép, hãy bấm Ctrl+C.', 'warning');
+    }
+  });
+  btnRevokeUrl?.addEventListener('click', handleRevokePublishedQuiz);
+  btnStatusAbort?.addEventListener('click', () => {
+    if (activeAbortController) {
+      btnStatusAbort.disabled = true;
+      activeAbortController.abort();
+    }
+  });
+  btnStatusClose?.addEventListener('click', () => {
+    closeStatusAlert();
+  });
+  statusAlertModal?.addEventListener('click', (e) => {
+    if (e.target === statusAlertModal && !isStatusTaskRunning) {
+      closeStatusAlert();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && statusAlertModal && !statusAlertModal.hidden && !isStatusTaskRunning) {
+      closeStatusAlert();
     }
   });
 }
@@ -569,6 +611,13 @@ async function handleExcelLlmMapping(excelScanResult) {
   const runMapping = async () => {
     const controller = beginAbortableTask();
     setStatus('Bảng Excel chưa rõ tiêu đề cột. Đang dùng AI nhận diện cấu trúc cột...', 'info');
+    showProgressAlert({
+      title: 'Đang phân tích cấu trúc Excel',
+      message: 'Bảng Excel chưa rõ tiêu đề cột. Đang dùng AI nhận diện cấu trúc cột...',
+      indeterminate: true,
+      label: 'Đang xử lý bằng AI',
+      canAbort: true
+    });
     try {
       const response = await fetch('/api/map-schema', {
         method: 'POST',
@@ -587,7 +636,9 @@ async function handleExcelLlmMapping(excelScanResult) {
       }
 
       if (!response.ok || data.error) {
-        setStatus(data.error || 'Không thể dùng AI nhận diện cột Excel. Chuyển sang quét văn bản.', 'warning');
+        const msg = data.error || 'Không thể dùng AI nhận diện cột Excel. Chuyển sang quét văn bản.';
+        setStatus(msg, 'warning');
+        finishProgressAlert({ title: 'Chuyển sang quét văn bản', message: msg, type: 'warning' });
         handleScan();
         return;
       }
@@ -601,19 +652,33 @@ async function handleExcelLlmMapping(excelScanResult) {
             : 'Excel AI-Map';
           applyNormalizedBank(mapped.questions, label);
           if (mapped.skippedCount > 0) {
-            setStatus(`AI đã ánh xạ cột: ${mapped.questions.length} câu hợp lệ (bỏ qua ${mapped.skippedCount} dòng lỗi).`, 'warning');
+            const msg = `AI đã ánh xạ cột: ${mapped.questions.length} câu hợp lệ (bỏ qua ${mapped.skippedCount} dòng lỗi).`;
+            setStatus(msg, 'warning');
+            finishProgressAlert({ title: 'Ánh xạ hoàn tất (có dòng lỗi)', message: msg, type: 'warning' });
+          } else {
+            finishProgressAlert({
+              title: 'Ánh xạ Excel thành công',
+              message: `Đã nhận diện ${mapped.questions.length} câu hỏi hợp lệ.`,
+              type: 'success',
+              autoCloseMs: 1400
+            });
           }
           return;
         }
       }
 
+      closeStatusAlert();
       handleScan();
     } catch (err) {
       if (err.name === 'AbortError') {
-        setStatus('Đã hủy tác vụ nhận diện cột Excel.', 'warning');
+        const msg = 'Đã hủy tác vụ nhận diện cột Excel.';
+        setStatus(msg, 'warning');
+        finishProgressAlert({ title: 'Đã dừng xử lý', message: msg, type: 'warning' });
         return;
       }
-      setStatus(err.message || 'Lỗi khi nhận diện cấu trúc bảng Excel.', 'warning');
+      const msg = err.message || 'Lỗi khi nhận diện cấu trúc bảng Excel.';
+      setStatus(msg, 'warning');
+      finishProgressAlert({ title: 'Lỗi nhận diện Excel', message: msg, type: 'warning' });
       handleScan();
     } finally {
       endAbortableTask(controller);
@@ -637,10 +702,23 @@ async function handleMultipleImagesOcr(files) {
 
   const runBatchOcr = async () => {
     const controller = beginAbortableTask();
+    showProgressAlert({
+      title: 'Đang bóc tách câu hỏi từ ảnh',
+      message: `Chuẩn bị xử lý ${files.length} ảnh...`,
+      percent: 0,
+      label: `Ảnh 0/${files.length}`,
+      canAbort: true
+    });
     try {
       while (imgIdx < files.length) {
         const file = files[imgIdx];
-        setStatus(`Đang nén và bóc tách ảnh ${imgIdx + 1}/${files.length} (${file.name})...`, 'info');
+        const msg = `Đang nén và bóc tách ảnh ${imgIdx + 1}/${files.length} (${file.name})...`;
+        setStatus(msg, 'info');
+        updateProgressAlert({
+          message: msg,
+          percent: Math.round((imgIdx / files.length) * 100),
+          label: `Ảnh ${imgIdx + 1}/${files.length}`
+        });
         const { dataUrl, mimeType } = await prepareImageForOcr(file);
 
         const res = await fetch('/api/ocr', {
@@ -667,19 +745,36 @@ async function handleMultipleImagesOcr(files) {
           applyNormalizedBank(collected, files.length > 1 ? `Gemini Vision OCR (${imgIdx + 1}/${files.length} ảnh)` : 'Gemini Vision OCR');
         }
         imgIdx += 1;
+        updateProgressAlert({
+          percent: Math.round((imgIdx / files.length) * 100),
+          label: `Ảnh ${imgIdx}/${files.length}`
+        });
       }
 
       if (collected.length === 0) {
-        setStatus('Không tìm thấy câu hỏi trắc nghiệm trong ảnh đã chọn.', 'error');
+        const msg = 'Không tìm thấy câu hỏi trắc nghiệm trong ảnh đã chọn.';
+        setStatus(msg, 'error');
+        finishProgressAlert({ title: 'Không tìm thấy câu hỏi', message: msg, type: 'error' });
+      } else {
+        finishProgressAlert({
+          title: 'Bóc tách ảnh hoàn tất!',
+          message: `Đã nhận diện ${collected.length} câu hỏi từ ${files.length} ảnh.`,
+          type: 'success',
+          autoCloseMs: 1500
+        });
       }
     } catch (err) {
       if (err.name === 'AbortError') {
         const note = collected.length > 0 ? ` Đã giữ lại ${collected.length} câu đã bóc tách.` : '';
-        setStatus(`Đã dừng xử lý OCR hình ảnh.${note}`, 'warning');
+        const msg = `Đã dừng xử lý OCR hình ảnh.${note}`;
+        setStatus(msg, 'warning');
+        finishProgressAlert({ title: 'Đã dừng xử lý OCR', message: msg, type: 'warning' });
         return;
       }
       const savedNote = collected.length > 0 ? ` (đã giữ lại ${collected.length} câu từ các ảnh trước)` : '';
-      setStatus(`${err.message || 'Lỗi OCR.'}${savedNote}`, 'error');
+      const msg = `${err.message || 'Lỗi OCR.'}${savedNote}`;
+      setStatus(msg, 'error');
+      finishProgressAlert({ title: 'Lỗi xử lý OCR ảnh', message: msg, type: 'error' });
     } finally {
       endAbortableTask(controller);
     }
@@ -699,16 +794,27 @@ function readFileAsDataUrl(file) {
 
 async function handlePdfOcr(file) {
   if (file.size > MAX_PDF_BYTES) {
-    setStatus('File PDF vượt quá giới hạn 10MB. Vui lòng tách bớt trang hoặc chụp ảnh đề.', 'error');
+    const msg = 'File PDF vượt quá giới hạn 10MB. Vui lòng tách bớt trang hoặc chụp ảnh đề.';
+    setStatus(msg, 'error');
+    showBlockingAlert({ title: 'File PDF quá lớn', message: msg, type: 'error' });
     return;
   }
 
   setStatus(`Đang đọc file PDF ${file.name}...`, 'info');
+  showProgressAlert({
+    title: 'Đang bóc tách file PDF',
+    message: `Đang đọc file PDF ${file.name}...`,
+    indeterminate: true,
+    label: 'Đang tải & phân tích PDF',
+    canAbort: true
+  });
   const dataUrl = await readFileAsDataUrl(file);
 
   const runPdfOcr = async () => {
     const controller = beginAbortableTask();
-    setStatus('Đang gửi PDF lên Gemini AI để bóc tách câu hỏi...', 'info');
+    const waitMsg = `Đang gửi PDF (${file.name}) lên Gemini AI để bóc tách câu hỏi...`;
+    setStatus(waitMsg, 'info');
+    updateProgressAlert({ message: waitMsg, indeterminate: true, label: 'Đang xử lý bằng AI' });
     try {
       const res = await fetch('/api/ocr', {
         method: 'POST',
@@ -730,15 +836,27 @@ async function handlePdfOcr(file) {
       if (Array.isArray(data.questions) && data.questions.length > 0) {
         rawInput.value = JSON.stringify(data.questions, null, 2);
         applyNormalizedBank(data.questions, 'Gemini PDF OCR');
+        finishProgressAlert({
+          title: 'Bóc tách PDF hoàn tất!',
+          message: `Đã nhận diện ${data.questions.length} câu hỏi từ ${file.name}.`,
+          type: 'success',
+          autoCloseMs: 1500
+        });
       } else {
-        setStatus('Không tìm thấy câu hỏi trắc nghiệm trong file PDF.', 'error');
+        const msg = 'Không tìm thấy câu hỏi trắc nghiệm trong file PDF.';
+        setStatus(msg, 'error');
+        finishProgressAlert({ title: 'Không tìm thấy câu hỏi', message: msg, type: 'error' });
       }
     } catch (err) {
       if (err.name === 'AbortError') {
-        setStatus('Đã dừng xử lý file PDF.', 'warning');
+        const msg = 'Đã dừng xử lý file PDF.';
+        setStatus(msg, 'warning');
+        finishProgressAlert({ title: 'Đã dừng xử lý PDF', message: msg, type: 'warning' });
         return;
       }
-      setStatus(err.message || 'Lỗi bóc tách PDF.', 'error');
+      const msg = err.message || 'Lỗi bóc tách PDF.';
+      setStatus(msg, 'error');
+      finishProgressAlert({ title: 'Lỗi bóc tách PDF', message: msg, type: 'error' });
     } finally {
       endAbortableTask(controller);
     }
@@ -807,19 +925,21 @@ function updatePreviewStatusHeader(sourceLabel = 'Ngân hàng hiện tại') {
   }
 
   if (missingCount > 0) {
-    setStatus(
-      `Đã nhận diện ${currentQuestions.length} câu, nhưng còn ${missingCount} câu thiếu đáp án đúng. Vui lòng bấm chọn đáp án đúng trên thẻ câu hỏi!`,
-      'warning'
-    );
+    const msg = `Đã nhận diện ${currentQuestions.length} câu, nhưng còn ${missingCount} câu thiếu đáp án đúng. Vui lòng bấm chọn đáp án đúng trên thẻ câu hỏi!`;
+    setStatus(msg, 'warning');
+    showToast(msg, 'warning', 4500);
   } else if (validation.affectedCount > 0) {
-    setStatus(
-      `Đã nhận diện ${currentQuestions.length} câu (có ${validation.affectedCount} câu cần lưu ý về logic/trùng lặp).`,
-      'warning'
-    );
+    const msg = `Đã nhận diện ${currentQuestions.length} câu (có ${validation.affectedCount} câu cần lưu ý về logic/trùng lặp).`;
+    setStatus(msg, 'warning');
+    showToast(msg, 'warning', 4000);
   } else if (currentBranch === 'normalized' && currentQuestions.length < targetN) {
-    setStatus(`Đã nhận diện ${currentQuestions.length} câu (ít hơn mục tiêu ${targetN} câu).`, 'warning');
+    const msg = `Đã nhận diện ${currentQuestions.length} câu (ít hơn mục tiêu ${targetN} câu).`;
+    setStatus(msg, 'warning');
+    showToast(msg, 'warning', 3800);
   } else {
-    setStatus(`Sẵn sàng ${currentQuestions.length} câu hỏi hợp lệ.`, 'success');
+    const msg = `Sẵn sàng ${currentQuestions.length} câu hỏi hợp lệ.`;
+    setStatus(msg, 'success');
+    showToast(msg, 'success');
   }
 }
 
@@ -872,6 +992,14 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
 
   const runFromCurrentBatch = async () => {
     const controller = beginAbortableTask();
+    const initialPct = Math.round((collected.length / totalGoal) * 100);
+    showProgressAlert({
+      title: isTopUp ? 'AI đang bổ sung câu hỏi' : 'AI đang tạo bộ câu hỏi',
+      message: `Đang khởi tạo ${batches.length} đợt xử lý (${collected.length}/${totalGoal} câu)...`,
+      percent: initialPct,
+      label: `${collected.length}/${totalGoal} câu`,
+      canAbort: true
+    });
     try {
       while (batchIdx < batches.length) {
         const batchCount = batches[batchIdx];
@@ -884,10 +1012,13 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
           ? ` [Phần ${(batchIdx % textChunks.length) + 1}/${textChunks.length}]`
           : '';
 
-        setStatus(
-          `Đang gọi AI sinh đợt ${batchIdx + 1}/${batches.length}${chunkNote} (${collected.length}/${totalGoal} câu)...`,
-          'info'
-        );
+        const stepMsg = `Đang gọi AI sinh đợt ${batchIdx + 1}/${batches.length}${chunkNote} (${collected.length}/${totalGoal} câu)...`;
+        setStatus(stepMsg, 'info');
+        updateProgressAlert({
+          message: stepMsg,
+          percent: Math.round((collected.length / totalGoal) * 100),
+          label: `Đợt ${batchIdx + 1}/${batches.length} • ${collected.length}/${totalGoal} câu`
+        });
 
         const res = await fetch('/api/generate', {
           method: 'POST',
@@ -925,6 +1056,10 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
           commitCollectedProgress(
             `AI đã sinh ${collected.length}/${totalGoal} câu hỏi chuẩn DEC kèm giải thích.`
           );
+          updateProgressAlert({
+            percent: Math.round((collected.length / totalGoal) * 100),
+            label: `${collected.length}/${totalGoal} câu`
+          });
         } else {
           throw new Error('AI không trả về câu hỏi hợp lệ ở đợt này.');
         }
@@ -936,18 +1071,35 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
           ? ` (Đã phân bổ nội dung qua ${textChunks.length} phần của tài liệu dài).`
           : ' (Đã trích mẫu đầu–giữa–cuối từ tài liệu dài >15.000 ký tự).')
         : '';
-      setStatus(`Hoàn tất! Đã tạo ${collected.length} câu hỏi kèm giải thích.${longNote}`, 'success');
+      const doneMsg = `Hoàn tất! Đã tạo ${collected.length} câu hỏi kèm giải thích.${longNote}`;
+      setStatus(doneMsg, 'success');
+      finishProgressAlert({
+        title: 'Tạo câu hỏi hoàn tất!',
+        message: doneMsg,
+        type: 'success',
+        autoCloseMs: 1500
+      });
     } catch (err) {
       if (err.name === 'AbortError') {
-        if (collected.length > 0) {
-          setStatus(`Đã dừng theo yêu cầu. Giữ lại ${collected.length} câu hỏi đã tạo.`, 'warning');
-        } else {
-          setStatus('Đã dừng gọi AI.', 'warning');
-        }
+        const abortMsg = collected.length > 0
+          ? `Đã dừng theo yêu cầu. Giữ lại ${collected.length} câu hỏi đã tạo.`
+          : 'Đã dừng gọi AI.';
+        setStatus(abortMsg, 'warning');
+        finishProgressAlert({
+          title: 'Đã dừng tạo câu hỏi',
+          message: abortMsg,
+          type: 'warning'
+        });
         return;
       }
       const savedNote = collected.length > 0 ? ` (đã giữ lại ${collected.length} câu ở các đợt trước)` : '';
-      setStatus(`${err.message || 'Lỗi khi gọi AI.'}${savedNote}`, 'error');
+      const errMsg = `${err.message || 'Lỗi khi gọi AI.'}${savedNote}`;
+      setStatus(errMsg, 'error');
+      finishProgressAlert({
+        title: 'Lỗi khi gọi AI',
+        message: errMsg,
+        type: 'error'
+      });
     } finally {
       endAbortableTask(controller);
     }
@@ -958,6 +1110,7 @@ async function generateQuestionsWithAi(totalNeeded, isTopUp = false) {
 
 function handleQuotaErrorIfNeeded(status, data, retryFn) {
   if (status === 429 && data?.code === 'SERVER_QUOTA_EXCEEDED') {
+    closeStatusAlert();
     pendingQuotaRetry = retryFn;
     quotaApiKeyInput.value = getCustomApiKey();
     quotaAlertModal.hidden = false;
@@ -1247,19 +1400,122 @@ async function handleDownloadHtml() {
     URL.revokeObjectURL(url);
 
     setStatus('Đã tải bài thi HTML (offline 100%) về máy!', 'success');
+    showToast('Đã tải bài thi HTML (offline 100%) về máy!', 'success');
   } catch (err) {
-    setStatus(err.message || 'Lỗi khi đóng gói HTML.', 'error');
+    const msg = err.message || 'Lỗi khi đóng gói HTML.';
+    setStatus(msg, 'error');
+    showToast(msg, 'error');
+  }
+}
+
+async function computeQuizPublishSignature(title, timeLimitMinutes, questions) {
+  const canonical = JSON.stringify({ title, timeLimitMinutes, questions });
+  const encoded = new TextEncoder().encode(canonical);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function getCachedPublish() {
+  if (lastPublishedCache) return lastPublishedCache;
+  try {
+    const raw = localStorage.getItem(LAST_PUBLISH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.signature && parsed.url && parsed.id) {
+      lastPublishedCache = parsed;
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function saveCachedPublish(record) {
+  lastPublishedCache = record || null;
+  try {
+    if (record) {
+      localStorage.setItem(LAST_PUBLISH_STORAGE_KEY, JSON.stringify(record));
+    } else {
+      localStorage.removeItem(LAST_PUBLISH_STORAGE_KEY);
+    }
+  } catch {
+    // Bỏ qua nếu localStorage bị khóa
+  }
+}
+
+function openPublishModal(record) {
+  publishedUrlInput.value = record.url;
+  btnOpenQuiz.href = record.url;
+  if (btnRevokeUrl) {
+    btnRevokeUrl.hidden = !record.deleteToken;
+  }
+  publishModal.hidden = false;
+}
+
+async function handleRevokePublishedQuiz() {
+  const cached = getCachedPublish();
+  if (!cached?.id || !cached?.deleteToken) {
+    setStatus('Không tìm thấy mã thu hồi cho bài thi này.', 'warning');
+    return;
+  }
+
+  if (btnRevokeUrl) btnRevokeUrl.disabled = true;
+  try {
+    const res = await fetch('/api/publish', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: cached.id,
+        deleteToken: cached.deleteToken
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok && res.status !== 404) {
+      throw new Error(data.error || 'Không thể thu hồi link bài thi.');
+    }
+
+    saveCachedPublish(null);
+    publishModal.hidden = true;
+    setStatus('Đã thu hồi và xóa link bài thi khỏi hệ thống.', 'success');
+    showToast('Đã thu hồi và xóa link bài thi khỏi hệ thống.', 'success');
+  } catch (err) {
+    setStatus(err.message || 'Lỗi khi thu hồi link.', 'error');
+    showToast(err.message || 'Lỗi khi thu hồi link.', 'error');
+  } finally {
+    if (btnRevokeUrl) btnRevokeUrl.disabled = false;
   }
 }
 
 async function handlePublish() {
   if (!validateQuestionsReadyForOutput()) return;
 
+  const title = quizTitle.value.trim() || 'DEC Quiz';
+  const timeLimitMinutes = getTimeLimitMinutes();
+  const signature = await computeQuizPublishSignature(title, timeLimitMinutes, currentQuestions);
+  const cached = getCachedPublish();
+
+  if (cached && cached.signature === signature && cached.url) {
+    openPublishModal(cached);
+    setStatus('Đã mở lại link chia sẻ hiện có (nội dung chưa thay đổi).', 'info');
+    showToast('Đã mở lại link chia sẻ hiện có.', 'info');
+    return;
+  }
+
   setStatus('Đang xuất bản bài thi lên Cloudflare...', 'info');
   setBusyState(true);
+  showProgressAlert({
+    title: 'Đang xuất bản bài thi',
+    message: 'Đang lưu dữ liệu đề thi lên Cloudflare KV...',
+    indeterminate: true,
+    label: 'Đang tạo đường dẫn chia sẻ',
+    canAbort: false
+  });
   try {
-    const title = quizTitle.value.trim() || 'DEC Quiz';
-    const timeLimitMinutes = getTimeLimitMinutes();
+    const turnstileToken = typeof window.turnstile?.getResponse === 'function'
+      ? window.turnstile.getResponse()
+      : undefined;
 
     const res = await fetch('/api/publish', {
       method: 'POST',
@@ -1267,7 +1523,8 @@ async function handlePublish() {
       body: JSON.stringify({
         title,
         timeLimitMinutes,
-        questions: currentQuestions
+        questions: currentQuestions,
+        ...(turnstileToken ? { turnstileToken } : {})
       })
     });
 
@@ -1276,12 +1533,24 @@ async function handlePublish() {
       throw new Error(data.error || 'Lỗi xuất bản lên Cloudflare KV.');
     }
 
-    publishedUrlInput.value = data.url;
-    btnOpenQuiz.href = data.url;
-    publishModal.hidden = false;
+    const record = {
+      signature,
+      id: data.id,
+      url: data.url,
+      deleteToken: data.deleteToken || ''
+    };
+    saveCachedPublish(record);
+    closeStatusAlert();
+    openPublishModal(record);
     setStatus('Đã xuất bản link chia sẻ thành công!', 'success');
   } catch (err) {
-    setStatus(err.message || 'Lỗi xuất bản.', 'error');
+    const msg = err.message || 'Lỗi xuất bản.';
+    setStatus(msg, 'error');
+    finishProgressAlert({
+      title: 'Không thể xuất bản link',
+      message: msg,
+      type: 'error'
+    });
   } finally {
     setBusyState(false);
   }
@@ -1326,6 +1595,165 @@ function setStatus(message, type = 'info') {
   if (!statusEl) return;
   statusEl.textContent = message;
   statusEl.className = `status ${type}`;
+}
+
+function clearStatusAutoCloseTimer() {
+  if (statusAutoCloseTimer) {
+    clearTimeout(statusAutoCloseTimer);
+    statusAutoCloseTimer = null;
+  }
+}
+
+function setStatusAlertVisual(type = 'info') {
+  if (!statusAlertIcon) return;
+  const map = {
+    loading: { cls: 'qq-alert-icon-info', icon: 'fa-solid fa-spinner fa-spin' },
+    info: { cls: 'qq-alert-icon-info', icon: 'fa-solid fa-circle-info' },
+    success: { cls: 'qq-alert-icon-success', icon: 'fa-solid fa-circle-check' },
+    warning: { cls: 'qq-alert-icon-warning', icon: 'fa-solid fa-triangle-exclamation' },
+    error: { cls: 'qq-alert-icon-danger', icon: 'fa-solid fa-circle-xmark' }
+  };
+  const cfg = map[type] || map.info;
+  statusAlertIcon.className = `dmu-alert-icon ${cfg.cls}`;
+  statusAlertIcon.innerHTML = `<i class="${cfg.icon}"></i>`;
+}
+
+function showProgressAlert({
+  title = 'Đang xử lý...',
+  message = 'Vui lòng đợi trong giây lát.',
+  percent = 0,
+  label = 'Tiến độ thực hiện',
+  indeterminate = false,
+  canAbort = true
+} = {}) {
+  if (!statusAlertModal) return;
+  clearStatusAutoCloseTimer();
+  isStatusTaskRunning = true;
+  setStatusAlertVisual('loading');
+  if (statusAlertTitle) statusAlertTitle.textContent = title;
+  if (statusAlertMessage) statusAlertMessage.textContent = message;
+  if (statusProgressBox) statusProgressBox.hidden = false;
+  if (btnStatusAbort) {
+    btnStatusAbort.hidden = !canAbort;
+    btnStatusAbort.disabled = false;
+  }
+  if (btnStatusClose) btnStatusClose.hidden = true;
+
+  if (statusProgressFill) {
+    statusProgressFill.classList.remove('is-success', 'is-error');
+  }
+  updateProgressAlert({ message, percent, label, indeterminate });
+  statusAlertModal.hidden = false;
+}
+
+function updateProgressAlert({ message, percent, label, indeterminate } = {}) {
+  if (message !== undefined && statusAlertMessage) {
+    statusAlertMessage.textContent = message;
+  }
+  if (label !== undefined && statusProgressLabel) {
+    statusProgressLabel.textContent = label;
+  }
+  if (typeof indeterminate === 'boolean' && statusProgressFill) {
+    statusProgressFill.classList.toggle('is-indeterminate', indeterminate);
+    if (indeterminate) {
+      statusProgressFill.style.width = '';
+      if (statusProgressPercent) statusProgressPercent.textContent = 'Đang xử lý';
+      statusProgressTrack?.removeAttribute('aria-valuenow');
+    }
+  }
+  if (typeof percent === 'number' && !Number.isNaN(percent)) {
+    const safePct = Math.max(0, Math.min(100, Math.round(percent)));
+    if (statusProgressFill) {
+      statusProgressFill.classList.remove('is-indeterminate');
+      statusProgressFill.style.width = `${safePct}%`;
+    }
+    if (statusProgressPercent) {
+      statusProgressPercent.textContent = `${safePct}%`;
+    }
+    statusProgressTrack?.setAttribute('aria-valuenow', String(safePct));
+  }
+}
+
+function finishProgressAlert({ title, message, type = 'success', autoCloseMs = 0 } = {}) {
+  if (!statusAlertModal) return;
+  clearStatusAutoCloseTimer();
+  isStatusTaskRunning = false;
+  setStatusAlertVisual(type);
+  if (title && statusAlertTitle) statusAlertTitle.textContent = title;
+  if (message && statusAlertMessage) statusAlertMessage.textContent = message;
+  if (btnStatusAbort) {
+    btnStatusAbort.hidden = true;
+    btnStatusAbort.disabled = false;
+  }
+  if (btnStatusClose) btnStatusClose.hidden = false;
+
+  if (statusProgressBox && !statusProgressBox.hidden && statusProgressFill) {
+    statusProgressFill.classList.remove('is-indeterminate', 'is-success', 'is-error');
+    if (type === 'success') {
+      statusProgressFill.style.width = '100%';
+      statusProgressFill.classList.add('is-success');
+      if (statusProgressPercent) statusProgressPercent.textContent = '100%';
+      statusProgressTrack?.setAttribute('aria-valuenow', '100');
+    } else if (type === 'error') {
+      statusProgressFill.classList.add('is-error');
+      if (statusProgressPercent && statusProgressPercent.textContent === 'Đang xử lý') {
+        statusProgressPercent.textContent = 'Lỗi';
+      }
+    } else if (statusProgressPercent && statusProgressPercent.textContent === 'Đang xử lý') {
+      statusProgressPercent.textContent = 'Đã dừng';
+    }
+  }
+
+  statusAlertModal.hidden = false;
+  if (autoCloseMs > 0) {
+    statusAutoCloseTimer = setTimeout(() => {
+      closeStatusAlert();
+    }, autoCloseMs);
+  }
+}
+
+function showBlockingAlert({ title = 'Thông báo', message = '', type = 'error' } = {}) {
+  if (!statusAlertModal) return;
+  clearStatusAutoCloseTimer();
+  isStatusTaskRunning = false;
+  setStatusAlertVisual(type);
+  if (statusAlertTitle) statusAlertTitle.textContent = title;
+  if (statusAlertMessage) statusAlertMessage.textContent = message;
+  if (statusProgressBox) statusProgressBox.hidden = true;
+  if (btnStatusAbort) btnStatusAbort.hidden = true;
+  if (btnStatusClose) btnStatusClose.hidden = false;
+  statusAlertModal.hidden = false;
+}
+
+function closeStatusAlert() {
+  clearStatusAutoCloseTimer();
+  isStatusTaskRunning = false;
+  if (statusAlertModal) {
+    statusAlertModal.hidden = true;
+  }
+}
+
+function showToast(message, type = 'info', duration = 3200) {
+  if (!toastContainer || !message) return;
+  const iconMap = {
+    success: 'fa-solid fa-circle-check',
+    warning: 'fa-solid fa-triangle-exclamation',
+    error: 'fa-solid fa-circle-xmark',
+    info: 'fa-solid fa-circle-info'
+  };
+  const toast = document.createElement('div');
+  toast.className = `qq-toast qq-toast-${type}`;
+  toast.innerHTML = `<i class="${iconMap[type] || iconMap.info}" aria-hidden="true"></i><span>${escapeHtml(String(message))}</span>`;
+  toastContainer.appendChild(toast);
+
+  while (toastContainer.children.length > 3) {
+    toastContainer.firstElementChild?.remove();
+  }
+
+  setTimeout(() => {
+    toast.classList.add('is-leaving');
+    setTimeout(() => toast.remove(), 200);
+  }, duration);
 }
 
 function safeFilename(name) {

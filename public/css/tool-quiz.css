@@ -125,6 +125,11 @@ body[data-theme="elegant"] .config-label {
   font-size: 1.1rem;
 }
 
+.dmu-alert-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .dmu-alert-copy h2,
 .dmu-alert-copy p {
   margin: 0;
@@ -208,6 +213,7 @@ body[data-theme="elegant"] .config-label {
 .dmu-alert-actions {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--spacing-sm);
   margin-top: 2px;
@@ -346,8 +352,17 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: clamp(10px, 1.5dvh, 16px);
   margin-bottom: clamp(4px, 0.8dvh, 8px);
+}
+
+.qq-textarea-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .qq-inline-label {
@@ -749,5 +764,156 @@ body {
   flex: 1;
   width: 100%;
   border: none;
-  background: transparent;
+  background: #ffffff;
+}
+
+/* === DMU Progress Alert & Floating Toast (SuperSearchDVC-inspired) === */
+.qq-alert-icon-info {
+  color: var(--primary-blue, #2563eb);
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+.qq-alert-icon-warning {
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+}
+
+.qq-progress-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--surface-neutral-soft);
+  border: 1px solid var(--border-main);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qq-progress-box[hidden] {
+  display: none;
+}
+
+.qq-progress-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.qq-progress-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--muted-text);
+}
+
+.qq-progress-percent {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--primary-blue, #2563eb);
+  font-variant-numeric: tabular-nums;
+}
+
+.qq-progress-track {
+  width: 100%;
+  min-width: 0;
+  height: 10px;
+  background: rgba(15, 23, 42, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border-main);
+}
+
+.qq-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #7c3aed, #ec4899, #2563eb);
+  background-size: 200% 100%;
+  box-shadow: 0 0 12px rgba(37, 99, 235, 0.35);
+  transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: qqProgressShimmer 2.2s linear infinite;
+}
+
+.qq-progress-fill.is-indeterminate {
+  width: 42% !important;
+  animation: qqProgressIndeterminate 1.4s ease-in-out infinite, qqProgressShimmer 2s linear infinite;
+}
+
+.qq-progress-fill.is-success {
+  background: linear-gradient(90deg, #16a34a, #22c55e);
+  box-shadow: 0 0 10px rgba(22, 163, 74, 0.3);
+  animation: none;
+}
+
+.qq-progress-fill.is-error {
+  background: linear-gradient(90deg, #dc2626, #f43f5e);
+  box-shadow: 0 0 10px rgba(220, 38, 38, 0.3);
+  animation: none;
+}
+
+@keyframes qqProgressShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes qqProgressIndeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+.qq-toast-container {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.qq-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-white);
+  color: var(--text-color);
+  border: 1px solid var(--border-main);
+  box-shadow: var(--shadow-diffuse), var(--shadow-inset);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.4;
+  pointer-events: auto;
+  animation: qqToastIn 0.22s ease-out;
+}
+
+.qq-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.qq-toast-success { border-left: 4px solid #16a34a; }
+.qq-toast-warning { border-left: 4px solid #d97706; }
+.qq-toast-error { border-left: 4px solid #dc2626; }
+.qq-toast-info { border-left: 4px solid #2563eb; }
+
+@keyframes qqToastIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 640px) {
+  .qq-toast-container {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
 }

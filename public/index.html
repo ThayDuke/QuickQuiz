@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light only" />
   <title>QuickQuiz by DEC</title>
   <link rel="stylesheet" href="./vendor/dec-offline-fonts.css" />
   <link rel="stylesheet" href="./vendor/fontawesome/css/all.min.css" />
@@ -33,7 +34,15 @@
 
         <div class="qq-textarea-header">
           <label class="main-label qq-inline-label" for="rawInput">Nội dung câu hỏi / Văn bản nguồn</label>
-          <button type="button" id="btnClearText" class="btn ghost qq-mini-btn">Xóa nhanh</button>
+          <div class="qq-textarea-actions">
+            <button type="button" id="btnSaveDraft" class="btn ghost qq-mini-btn">
+              <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Lưu nháp
+            </button>
+            <button type="button" id="btnRestoreDraft" class="btn ghost qq-mini-btn" disabled>
+              <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Khôi phục nháp
+            </button>
+            <button type="button" id="btnClearText" class="btn ghost qq-mini-btn">Xóa nhanh</button>
+          </div>
         </div>
         <textarea id="rawInput" class="dec-mono" placeholder="Dán trực tiếp câu hỏi đã chuẩn hóa (JSON / JS items / Câu 1: ... A. B. C. D. Đáp án: ...) hoặc văn bản thô bất kỳ, hoặc kéo thả file (.docx, .xlsx, .csv, .pdf, nhiều ảnh .png/.jpg, .txt) vào đây..."></textarea>
 
@@ -70,12 +79,6 @@
           </button>
           <button type="button" id="btnCancelAi" class="btn ghost" hidden>
             <i class="fa-solid fa-stop" aria-hidden="true"></i> Dừng AI
-          </button>
-          <button type="button" id="btnSaveDraft" class="btn ghost">
-            <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Lưu nháp
-          </button>
-          <button type="button" id="btnRestoreDraft" class="btn ghost" hidden>
-            <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Khôi phục nháp
           </button>
           <button type="button" id="clearAllBtn" class="btn danger">Xóa tất cả</button>
         </div>
@@ -116,10 +119,21 @@
           </summary>
           <div class="prompt-body qq-guide-body">
             <ul>
-              <li><b>Nhánh 1 – Dữ liệu đã chuẩn hóa</b> (JSON, JSONL, đề dạng <code>Câu 1: ... A. B. C. D. Đáp án: A</code> kèm bảng đáp án cuối đề, hoặc file <code>.xlsx</code> chuẩn cột): Hệ thống dùng trực tiếp làm ngân hàng câu hỏi, <b>không gọi AI</b> sinh thêm giải thích. Nếu ngân hàng nhiều hơn <b>N</b> câu sẽ lấy ngẫu nhiên <b>N</b> câu; nếu ít hơn <b>N</b> câu có thể làm ngay hoặc dùng AI sinh bù.</li>
-              <li><b>Nhánh 2 – Dữ liệu chưa chuẩn hóa</b> (văn bản thô, ghi chú, tài liệu <code>.docx</code> tự do, hoặc ảnh chụp đề): Ảnh được tự động nén tối ưu trên trình duyệt trước khi gửi Gemini AI bóc tách; văn bản thô được chia batch <b>10 câu/lần</b> khi <b>N &gt; 10</b> (tối đa 15.000 ký tự đầu) và giữ lại ngay các câu đã sinh nếu bấm Dừng.</li>
-              <li><b>Sửa nhanh &amp; Cấu hình linh hoạt:</b> Số câu từ <code>1–100</code> (mặc định <code>20</code>); Thời gian từ <code>5–180</code> phút hoặc nhập <code>0</code> nếu không giới hạn giờ. Trên khung xem trước đề, bấm trực tiếp vào phương án để chọn lại đáp án đúng hoặc bấm <b>Sửa / Xóa</b> từng câu.</li>
-              <li><b>API Key cá nhân (BYOK):</b> Bấm nút ⚙️ ở góc trên để nhập Gemini API Key lưu cục bộ trên trình duyệt (<code>localStorage</code>) nếu máy chủ hết hạn mức miễn phí.</li>
+              <li><b>1. Đưa đề hoặc tài liệu vào (2 cách):</b>
+                <ul>
+                  <li><b>Đã có sẵn câu hỏi trắc nghiệm</b> (file Word, Excel, PDF, ảnh chụp đề hoặc dán chữ có sẵn đáp án A, B, C, D): Bấm <b>Import</b> (hoặc kéo thả file vào ô nội dung) rồi bấm <b>Quét &amp; Tạo đề</b>. Nếu số câu nhiều hơn mức chọn, hệ thống sẽ tự lấy ngẫu nhiên.</li>
+                  <li><b>Chỉ có bài đọc / nội dung bài giảng:</b> Dán chữ hoặc tải tài liệu vào, chọn <b>Số câu hỏi</b> và <b>Thời gian</b> (nhập <code>0</code> nếu không giới hạn giờ), rồi bấm <b>Dùng AI sinh đề</b> để AI tự soạn câu hỏi kèm giải thích.</li>
+                </ul>
+              </li>
+              <li><b>2. Chỉnh sửa &amp; Lưu nháp:</b> Bấm trực tiếp vào phương án trên từng câu để chọn lại đáp án đúng, hoặc bấm <b>Sửa / Xóa</b>. Mỗi lần mở lại trang, app sẽ trắng sạch như mới; nếu muốn giữ lại để làm tiếp trên máy hiện tại, hãy bấm <b>Lưu nháp</b> và bấm <b>Khôi phục nháp</b> khi cần.</li>
+              <li><b>3. Làm bài &amp; Giao bài cho học sinh:</b> Bấm <b>Làm bài ngay</b> để kiểm tra thử, <b>Chia sẻ Link</b> để gửi học sinh làm trực tuyến, hoặc <b>Tải HTML</b> để lưu thành file bài tập dùng không cần mạng.</li>
+              <li><b>4. Dùng API Key cá nhân (khi AI dùng chung hết lượt miễn phí):</b>
+                <ol class="qq-quota-steps">
+                  <li>Mở trang <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio (lấy mã miễn phí tại đây)</a> và đăng nhập bằng tài khoản Google.</li>
+                  <li>Bấm nút <b>Create API key</b>, chọn dự án (nếu được hỏi) rồi sao chép dãy mã vừa tạo.</li>
+                  <li>Quay lại QuickQuiz, bấm biểu tượng <b>⚙️</b> ở góc trên bên phải, dán mã vào ô và bấm <b>Lưu</b>. Mã chỉ lưu trên trình duyệt của thầy/cô, ứng dụng không thu thập.</li>
+                </ol>
+              </li>
             </ul>
           </div>
         </details>
@@ -228,16 +242,46 @@
       <div class="dmu-alert-icon qq-alert-icon-success" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></div>
       <div class="dmu-alert-copy">
         <h2 id="publishTitle">Đã xuất bản thành công!</h2>
-        <p>Bài trắc nghiệm của bạn đã sẵn sàng chia sẻ qua link:</p>
+        <p>Bài trắc nghiệm của bạn đã sẵn sàng chia sẻ qua link (lưu trữ 60 ngày):</p>
         <input type="text" id="publishedUrlInput" class="qq-modal-input" readonly />
       </div>
       <div class="dmu-alert-actions">
         <button id="btnClosePublishModal" type="button" class="btn ghost">Đóng</button>
+        <button id="btnRevokeUrl" type="button" class="btn danger" hidden><i class="fa-solid fa-trash-can" aria-hidden="true"></i> Thu hồi link</button>
         <button id="btnCopyUrl" type="button" class="btn secondary"><i class="fa-solid fa-copy" aria-hidden="true"></i> Sao chép</button>
         <a id="btnOpenQuiz" href="#" target="_blank" rel="noopener noreferrer" class="btn primary">Mở bài làm</a>
       </div>
     </section>
   </div>
+
+  <!-- DMU Alert Popup: Tiến độ xử lý & Thông báo tập trung -->
+  <div id="statusAlertModal" class="dmu-alert-overlay" hidden>
+    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="statusAlertTitle" aria-describedby="statusAlertMessage" tabindex="-1">
+      <div id="statusAlertIcon" class="dmu-alert-icon qq-alert-icon-info" aria-hidden="true">
+        <i class="fa-solid fa-spinner fa-spin"></i>
+      </div>
+      <div class="dmu-alert-copy">
+        <h2 id="statusAlertTitle">Đang xử lý...</h2>
+        <p id="statusAlertMessage">Vui lòng đợi trong giây lát.</p>
+        <div id="statusProgressBox" class="qq-progress-box" hidden>
+          <div class="qq-progress-header">
+            <span id="statusProgressLabel" class="qq-progress-label">Tiến độ thực hiện</span>
+            <span id="statusProgressPercent" class="qq-progress-percent">0%</span>
+          </div>
+          <div class="qq-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="statusProgressFill" class="qq-progress-fill"></div>
+          </div>
+        </div>
+      </div>
+      <div class="dmu-alert-actions">
+        <button id="btnStatusAbort" type="button" class="btn danger" hidden><i class="fa-solid fa-stop" aria-hidden="true"></i> Dừng xử lý</button>
+        <button id="btnStatusClose" type="button" class="btn primary" hidden>Đóng</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Floating Toast Container (thao tác tức thời) -->
+  <div id="toastContainer" class="qq-toast-container" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Overlay: Làm bài ngay (trực tiếp trên web) -->
   <div id="quizRunnerOverlay" class="qq-runner-overlay" hidden>
