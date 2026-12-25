@@ -269,6 +269,22 @@ body {
   margin-top: clamp(12px, 2dvh, 24px);
 }
 
+.btns .btn {
+  min-height: 38px;
+}
+
+.btns #clearAllBtn {
+  background: var(--surface-white);
+  color: var(--muted-text);
+  border: 1px solid var(--border-main);
+  box-shadow: none;
+}
+
+.btns #clearAllBtn:hover {
+  background: var(--surface-neutral-soft);
+  color: var(--heading-text);
+}
+
 .prompt-details {
   margin-top: clamp(10px, 1.8dvh, 20px);
 }
@@ -285,11 +301,22 @@ body {
   }
 
   .btns {
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
   }
 
   .btns .btn {
-    width: 100%;
+    width: auto;
+    flex: 0 1 auto;
+    min-height: 36px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
+  }
+
+  .btns #clearAllBtn {
+    flex: 0 1 auto;
   }
 
   .quiz-remaster-btn {
@@ -309,12 +336,14 @@ body {
   }
 
   .input-group-row {
-    flex-direction: column;
+    flex-direction: row;
     gap: 8px;
   }
 
   .import-btn {
-    width: 100%;
+    width: auto;
+    padding: 0 14px;
+    font-size: 0.88rem;
   }
 }
 
@@ -336,22 +365,27 @@ body {
 
 /* === QuickQuiz by DEC Extensions === */
 .qq-topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  position: relative;
+  gap: 8px;
   margin-bottom: clamp(2px, 0.8dvh, 10px);
 }
 
 .qq-title {
+  grid-column: 2;
   margin: 0;
 }
 
-.qq-settings-btn {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+.qq-topbar-actions {
+  grid-column: 3;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qq-icon-btn {
   width: 38px;
   height: 38px;
   border-radius: 50%;
@@ -365,12 +399,20 @@ body {
   font-size: 1rem;
   box-shadow: var(--control-shadow);
   transition: var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.qq-icon-btn:hover {
+  border-color: var(--primary-blue);
+  color: var(--primary-blue);
 }
 
 .qq-settings-btn:hover {
-  border-color: var(--primary-blue);
-  color: var(--primary-blue);
-  transform: translateY(-50%) rotate(25deg);
+  transform: rotate(25deg);
+}
+
+.qq-guide-btn:hover {
+  transform: translateY(-1px);
 }
 
 .qq-textarea-header {
@@ -387,7 +429,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .qq-inline-label {
@@ -399,12 +441,17 @@ body {
   min-width: auto !important;
   padding: 4px 12px !important;
   font-size: 0.82rem !important;
+  white-space: nowrap;
 }
 
 #rawInput {
   min-height: 120px;
   height: clamp(120px, 22dvh, 240px);
   resize: vertical;
+}
+
+#rawInput::placeholder {
+  font-size: 0.85rem;
 }
 
 #rawInput.dragover {
@@ -426,7 +473,8 @@ body {
 }
 
 .qq-stepper {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: 38px 58px 38px;
   align-items: stretch;
   border: 1px solid var(--border-main);
   border-radius: var(--radius-sm);
@@ -436,12 +484,14 @@ body {
 }
 
 .qq-stepper-input {
-  width: 64px !important;
-  height: 40px !important;
+  order: 2;
+  width: 100% !important;
+  min-width: 0;
+  height: 38px !important;
   border: none !important;
   border-radius: 0 !important;
   text-align: center;
-  font-size: 1rem !important;
+  font-size: 0.98rem !important;
   font-weight: 700 !important;
   color: var(--primary-pink) !important;
   background: transparent !important;
@@ -455,18 +505,16 @@ body {
 }
 
 .qq-stepper-arrows {
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--border-main);
+  display: contents;
 }
 
 .qq-step-btn {
-  flex: 1;
-  width: 30px;
+  width: 38px;
+  height: 38px;
   border: none;
   background: var(--surface-neutral-soft);
   color: var(--heading-text);
-  font-size: 0.65rem;
+  font-size: 0;
   line-height: 1;
   cursor: pointer;
   display: flex;
@@ -476,8 +524,28 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.qq-step-btn:first-child {
-  border-bottom: 1px solid var(--border-main);
+.qq-step-btn[data-step^="-"] {
+  order: 1;
+  border-right: 1px solid var(--border-main);
+}
+
+.qq-step-btn[data-step^="-"]::after {
+  content: "−";
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.qq-step-btn:not([data-step^="-"]) {
+  order: 3;
+  border-left: 1px solid var(--border-main);
+}
+
+.qq-step-btn:not([data-step^="-"])::after {
+  content: "+";
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .qq-step-btn:hover {
@@ -713,8 +781,30 @@ body {
   margin-top: clamp(4px, 1.2dvh, 18px);
   padding: clamp(4px, 0.8dvh, 10px) 8px 4px;
   text-align: center;
-  font-size: 0.82rem;
+  font-size: 0.74rem;
   color: var(--muted-text);
+}
+
+.qq-guide-modal {
+  width: min(100%, 620px);
+  max-height: 90dvh;
+}
+
+.qq-guide-modal-body {
+  overflow-y: auto;
+  max-height: min(62dvh, 520px);
+  padding-right: 2px;
+}
+
+.qq-guide-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--text-color);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .qq-key-modal {
@@ -1029,10 +1119,130 @@ body {
 }
 
 @media (max-width: 640px) {
+  body {
+    padding: 0;
+    background: var(--container-bg);
+    animation: none;
+  }
+
+  .container {
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    padding: 12px 10px;
+    min-height: 100dvh;
+  }
+
+  .qq-textarea-actions {
+    width: 100%;
+  }
+
+  .qq-controls-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    align-items: end;
+  }
+
+  .qq-stepper-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .config-label {
+    font-size: 0.78rem;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+  }
+
+  .qq-stepper {
+    display: grid;
+    grid-template-columns: 38px 1fr 38px;
+    width: 100%;
+  }
+
+  .qq-stepper-input {
+    font-size: 0.96rem !important;
+    padding: 0 4px !important;
+  }
+
+  .btns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .btns .btn {
+    width: auto;
+    min-height: 38px;
+    padding: 8px 14px;
+    font-size: 0.85rem;
+    justify-content: center;
+  }
+
+  .btns #btnScan {
+    flex: 1 1 160px;
+  }
+
+  .btns #btnCancelAi {
+    flex: 0 1 auto;
+  }
+
+  .btns #clearAllBtn {
+    flex: 0 1 auto;
+    min-height: 38px;
+    padding: 8px 14px;
+    font-size: 0.84rem;
+  }
+
+  .qq-textarea-actions .qq-mini-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 5px 6px !important;
+    font-size: 0.76rem !important;
+    gap: 4px;
+  }
+
   .qq-toast-container {
     top: 12px;
     left: 12px;
     right: 12px;
     max-width: none;
+  }
+}
+
+@media (max-width: 540px) {
+  .qq-topbar {
+    grid-template-columns: 1fr auto;
+  }
+
+  .qq-title.dec-ui-game-title {
+    grid-column: 1;
+    text-align: left;
+    font-size: clamp(1.18rem, 4.8vw, 1.45rem);
+    letter-spacing: 0.5px;
+  }
+
+  .qq-topbar-actions {
+    grid-column: 2;
+    gap: 6px;
+  }
+
+  .qq-icon-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 0.92rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .qq-textarea-actions .qq-mini-btn {
+    padding: 4px 4px !important;
+    font-size: 0.72rem !important;
   }
 }

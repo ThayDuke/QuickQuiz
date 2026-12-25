@@ -46,7 +46,6 @@ const questionCountInput = document.getElementById('questionCountInput');
 const timeLimitInput = document.getElementById('timeLimitInput');
 
 const btnScan = document.getElementById('btnScan');
-const btnAiGenerate = document.getElementById('btnAiGenerate');
 const btnCancelAi = document.getElementById('btnCancelAi');
 const btnSaveDraft = document.getElementById('btnSaveDraft');
 const btnRestoreDraft = document.getElementById('btnRestoreDraft');
@@ -81,6 +80,10 @@ const btnSettings = document.getElementById('btnSettings');
 const btnCloseSettings = document.getElementById('btnCloseSettings');
 const btnSaveSettings = document.getElementById('btnSaveSettings');
 const customApiKeyInput = document.getElementById('customApiKeyInput');
+
+const guideModal = document.getElementById('guideModal');
+const btnGuide = document.getElementById('btnGuide');
+const btnCloseGuide = document.getElementById('btnCloseGuide');
 
 const publishModal = document.getElementById('publishModal');
 const publishedUrlInput = document.getElementById('publishedUrlInput');
@@ -456,6 +459,24 @@ function initEventListeners() {
     }
   }
 
+  // Guide modal
+  btnGuide?.addEventListener('click', () => {
+    if (guideModal) guideModal.hidden = false;
+  });
+  btnCloseGuide?.addEventListener('click', () => {
+    if (guideModal) guideModal.hidden = true;
+  });
+  guideModal?.addEventListener('click', (event) => {
+    if (event.target === guideModal) {
+      guideModal.hidden = true;
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && guideModal && !guideModal.hidden) {
+      guideModal.hidden = true;
+    }
+  });
+
   // Settings modal
   btnSettings?.addEventListener('click', () => {
     customApiKeyInput.value = getCustomApiKey();
@@ -558,7 +579,6 @@ function initEventListeners() {
 
   // Branch triggers
   btnScan?.addEventListener('click', () => handleScan());
-  btnAiGenerate?.addEventListener('click', () => generateQuestionsWithAi(getQuestionCount(), false));
   btnAiNormalize?.addEventListener('click', () => generateQuestionsWithAi(getQuestionCount(), false, 'normalize_exam'));
   btnAiTopUp?.addEventListener('click', handleAiTopUp);
 
@@ -965,7 +985,7 @@ async function handlePdfOcr(file) {
   await runPdfOcr();
 }
 
-function handleScan(overrideSourceText = null) {
+async function handleScan(overrideSourceText = null) {
   const sourceText = typeof overrideSourceText === 'string' ? overrideSourceText : rawInput.value;
   const text = sourceText.trim();
   if (!text) {
@@ -973,11 +993,15 @@ function handleScan(overrideSourceText = null) {
     return;
   }
 
+  const targetN = getQuestionCount();
   const result = scanQuestionsFromText(text);
   if (result.hasStructure && result.questions.length > 0) {
     applyNormalizedBank(result.questions, 'Dữ liệu chuẩn hóa');
+    if (currentQuestions.length < targetN) {
+      await handleAiTopUp();
+    }
   } else {
-    openAiConfirmModal();
+    await generateQuestionsWithAi(targetN, false);
   }
 }
 
@@ -1711,7 +1735,7 @@ function endAbortableTask(controller) {
 }
 
 function setBusyState(isBusy, canAbort = false) {
-  [btnScan, btnAiGenerate, btnAiNormalize, btnAiTopUp, importBankBtn, btnPublish, btnPlayNow, btnDownloadHtml].forEach((el) => {
+  [btnScan, btnAiNormalize, btnAiTopUp, importBankBtn, btnPublish, btnPlayNow, btnDownloadHtml].forEach((el) => {
     if (el) el.disabled = isBusy;
   });
   if (btnCancelAi) {

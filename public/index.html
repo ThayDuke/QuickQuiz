@@ -17,9 +17,14 @@
     <div class="container">
       <div class="qq-topbar">
         <h1 class="dec-ui-game-title qq-title">QUICKQUIZ BY DEC</h1>
-        <button id="btnSettings" class="qq-settings-btn" type="button" title="Cài đặt Gemini API Key (BYOK)" aria-label="Cài đặt API Key">
-          <i class="fa-solid fa-gear" aria-hidden="true"></i>
-        </button>
+        <div class="qq-topbar-actions">
+          <button id="btnGuide" class="qq-icon-btn qq-guide-btn" type="button" title="Hướng dẫn sử dụng &amp; Lưu ý" aria-label="Hướng dẫn sử dụng">
+            <i class="fa-solid fa-circle-question" aria-hidden="true"></i>
+          </button>
+          <button id="btnSettings" class="qq-icon-btn qq-settings-btn" type="button" title="Cài đặt Gemini API Key (BYOK)" aria-label="Cài đặt API Key">
+            <i class="fa-solid fa-gear" aria-hidden="true"></i>
+          </button>
+        </div>
       </div>
 
       <div class="card accent-panel">
@@ -33,7 +38,7 @@
         <input type="file" id="fileInput" class="file-input-hidden" accept=".docx,.xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt,.json,.jsonl" multiple />
 
         <div class="qq-textarea-header">
-          <label class="main-label qq-inline-label" for="rawInput">Nội dung câu hỏi / Văn bản nguồn</label>
+          <label class="main-label qq-inline-label" for="rawInput">Nội dung trắc nghiệm</label>
           <div class="qq-textarea-actions">
             <button type="button" id="btnSaveDraft" class="btn ghost qq-mini-btn">
               <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Lưu nháp
@@ -46,7 +51,7 @@
             </button>
           </div>
         </div>
-        <textarea id="rawInput" class="dec-mono" placeholder="Dán trực tiếp câu hỏi đã chuẩn hóa (JSON / JS items / Câu 1: ... A. B. C. D. Đáp án: ...) hoặc văn bản thô bất kỳ, hoặc kéo thả file (.docx, .xlsx, .csv, .pdf, nhiều ảnh .png/.jpg, .txt) vào đây..."></textarea>
+        <textarea id="rawInput" class="dec-mono" placeholder="Nhập hoặc dán nội dung trắc nghiệm vào đây..."></textarea>
 
         <div class="qq-controls-grid">
           <div class="config-row qq-stepper-row">
@@ -73,11 +78,8 @@
         </div>
 
         <div class="btns">
-          <button type="button" id="btnScan" class="btn secondary">
-            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Quét &amp; Tạo đề
-          </button>
-          <button type="button" id="btnAiGenerate" class="btn primary">
-            <i class="fa-solid fa-brain" aria-hidden="true"></i> Dùng AI sinh đề
+          <button type="button" id="btnScan" class="btn primary">
+            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Tạo đề
           </button>
           <button type="button" id="btnCancelAi" class="btn ghost" hidden>
             <i class="fa-solid fa-stop" aria-hidden="true"></i> Dừng AI
@@ -117,31 +119,6 @@
           <div id="questionsContainer" class="qq-questions-list"></div>
         </section>
 
-        <!-- Khối thu gọn Hướng dẫn sử dụng & Lưu ý -->
-        <details class="prompt-details">
-          <summary>
-            <span>Hướng dẫn sử dụng &amp; Lưu ý</span>
-          </summary>
-          <div class="prompt-body qq-guide-body">
-            <ul>
-              <li><b>1. Đưa đề hoặc tài liệu vào (2 cách):</b>
-                <ul>
-                  <li><b>Đã có sẵn câu hỏi trắc nghiệm</b> (file Word, Excel, PDF, ảnh chụp đề hoặc dán chữ có sẵn đáp án A, B, C, D): Bấm <b>Import</b> (hoặc kéo thả file vào ô nội dung) rồi bấm <b>Quét &amp; Tạo đề</b>. Nếu số câu nhiều hơn mức chọn, hệ thống sẽ tự lấy ngẫu nhiên.</li>
-                  <li><b>Chỉ có bài đọc / nội dung bài giảng:</b> Dán chữ hoặc tải tài liệu vào, chọn <b>Số câu hỏi</b> và <b>Thời gian</b> (nhập <code>0</code> nếu không giới hạn giờ), rồi bấm <b>Dùng AI sinh đề</b> để AI tự soạn câu hỏi kèm giải thích.</li>
-                </ul>
-              </li>
-              <li><b>2. Chỉnh sửa &amp; Lưu nháp:</b> Bấm trực tiếp vào phương án trên từng câu để chọn lại đáp án đúng, hoặc bấm <b>Sửa / Xóa</b>. Mỗi lần mở lại trang, app sẽ trắng sạch như mới; nếu muốn giữ lại để làm tiếp trên máy hiện tại, hãy bấm <b>Lưu nháp</b> và bấm <b>Khôi phục nháp</b> khi cần.</li>
-              <li><b>3. Làm bài &amp; Giao bài cho học sinh:</b> Bấm <b>Làm bài ngay</b> để kiểm tra thử, <b>Chia sẻ Link</b> để gửi học sinh làm trực tuyến, hoặc <b>Tải HTML</b> để lưu thành file bài tập dùng không cần mạng.</li>
-              <li><b>4. Dùng API Key cá nhân (khi AI dùng chung hết lượt miễn phí):</b>
-                <ol class="qq-quota-steps">
-                  <li>Mở trang <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio (lấy mã miễn phí tại đây)</a> và đăng nhập bằng tài khoản Google.</li>
-                  <li>Bấm nút <b>Create API key</b>, chọn dự án (nếu được hỏi) rồi sao chép dãy mã vừa tạo.</li>
-                  <li>Quay lại QuickQuiz, bấm biểu tượng <b>⚙️</b> ở góc trên bên phải, dán mã vào ô và bấm <b>Lưu</b>. Mã chỉ lưu trên trình duyệt của thầy/cô, ứng dụng không thu thập.</li>
-                </ol>
-              </li>
-            </ul>
-          </div>
-        </details>
       </div>
 
       <footer class="dec-footer">Bản quyền thuộc về DEC - thầy Đức tiếng Anh - 0966939583</footer>
@@ -268,6 +245,54 @@
       <div class="dmu-alert-actions">
         <button id="btnCloseSettings" type="button" class="btn ghost">Đóng</button>
         <button id="btnSaveSettings" type="button" class="btn primary">Lưu cài đặt</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- DMU Alert Popup: Hướng dẫn sử dụng & Lưu ý -->
+  <div id="guideModal" class="dmu-alert-overlay" hidden>
+    <section class="dmu-alert qq-key-modal qq-guide-modal" role="dialog" aria-modal="true" aria-labelledby="guideTitle" tabindex="-1">
+      <div class="qq-key-modal-header">
+        <div class="dmu-alert-icon qq-alert-icon-info" aria-hidden="true"><i class="fa-solid fa-circle-question"></i></div>
+        <div class="dmu-alert-copy">
+          <h2 id="guideTitle">Hướng dẫn sử dụng &amp; Lưu ý</h2>
+          <p class="dmu-alert-note">Tóm tắt nhanh 4 bước tạo đề, chỉnh sửa và giao bài trắc nghiệm trên QuickQuiz.</p>
+        </div>
+      </div>
+      <div class="qq-key-modal-body qq-guide-modal-body">
+        <div class="qq-guide-card">
+          <div class="qq-guide-card-title">1. Đưa đề hoặc tài liệu vào &amp; Tạo đề</div>
+          <ul class="qq-guide-list">
+            <li><b>Cách nhập:</b> Bấm <b>Import</b> (Word, Excel, PDF, ảnh chụp...) hoặc dán trực tiếp nội dung vào ô <b>Nội dung trắc nghiệm</b>, rồi chọn <b>Số câu hỏi</b> và <b>Thời gian</b> (nhập <code>0</code> nếu không giới hạn giờ).</li>
+            <li><b>Bấm nút Tạo đề:</b> Nếu tài liệu đã có sẵn câu hỏi trắc nghiệm hợp lệ, hệ thống sẽ quét và tạo đề ngay lập tức. Nếu là bài đọc/văn bản thô hoặc chưa đủ số câu, hệ thống sẽ tự động dùng AI sinh đề (hoặc sinh bù cho đủ).</li>
+          </ul>
+        </div>
+        <div class="qq-guide-card">
+          <div class="qq-guide-card-title">2. Chỉnh sửa &amp; Lưu nháp</div>
+          <ul class="qq-guide-list">
+            <li>Bấm trực tiếp vào phương án trên từng câu để đổi đáp án đúng, hoặc bấm <b>Sửa / Xóa</b>.</li>
+            <li>Mỗi lần mở lại trang, app sẽ trắng sạch như mới. Để giữ lại làm tiếp trên máy hiện tại, bấm <b>Lưu nháp</b> và bấm <b>Khôi phục nháp</b> khi cần.</li>
+          </ul>
+        </div>
+        <div class="qq-guide-card">
+          <div class="qq-guide-card-title">3. Làm bài &amp; Giao bài cho học sinh</div>
+          <ul class="qq-guide-list">
+            <li><b>Làm bài ngay:</b> Kiểm tra thử trực tiếp trên trình duyệt.</li>
+            <li><b>Chia sẻ Link:</b> Tạo đường dẫn để học sinh làm bài trực tuyến (lưu trữ 60 ngày).</li>
+            <li><b>Tải HTML:</b> Lưu thành file bài tập độc lập dùng không cần mạng.</li>
+          </ul>
+        </div>
+        <div class="qq-guide-card">
+          <div class="qq-guide-card-title">4. Dùng API Key cá nhân (khi hết lượt miễn phí)</div>
+          <ol class="qq-quota-steps">
+            <li>Mở <a class="qq-guide-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a> và đăng nhập tài khoản Google.</li>
+            <li>Bấm <b>Create API key</b>, chọn dự án (nếu được hỏi) rồi sao chép dãy mã vừa tạo.</li>
+            <li>Bấm biểu tượng <b>⚙️</b> ở góc trên bên phải, dán mã vào ô và bấm <b>Lưu cài đặt</b>. Khóa chỉ lưu trên trình duyệt của bạn.</li>
+          </ol>
+        </div>
+      </div>
+      <div class="dmu-alert-actions">
+        <button id="btnCloseGuide" type="button" class="btn primary">Đã hiểu</button>
       </div>
     </section>
   </div>
