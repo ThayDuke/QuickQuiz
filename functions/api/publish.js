@@ -1,4 +1,4 @@
-import { jsonResponse, sanitizeQuestionList } from '../_shared/gemini.js';
+import { jsonResponse, sanitizeQuestionList, parseJsonBodyWithLimit, checkIpRateLimit } from '../_shared/gemini.js';
 
 const MAX_PUBLISH_BYTES = 512 * 1024; // 512KB JSON (~300+ câu hỏi đầy đủ giải thích)
 const MAX_QUESTIONS = 300;
@@ -48,32 +48,6 @@ function generateSlug() {
   return Array.from(array, (byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 8);
 }
 
-async function checkPublishRateLimit(request, env) {
-  const ip = (request.headers.get('CF-Connecting-IP') || '').trim();
-  if (!ip || !env.QUIZ_KV) return null;
-
-  const nowMs = Date.now();
-  const entries = [];
-  for (const rule of PUBLISH_RATE_RULES) {
-    const bucket = Math.floor(nowMs / (rule.windowSec * 1000));
-    const rateKey = `ratelimit:publish:${rule.name}:${ip}:${bucket}`;
-    const current = Number(await env.QUIZ_KV.get(rateKey)) || 0;
-    if (current >= rule.max) {
-      return jsonResponse({ error: rule.message }, 429);
-    }
-    entries.push({ rateKey, next: current + 1, ttl: rule.windowSec + 60 });
-  }
-
-  await Promise.all(
-    entries.map((entry) =>
-      env.QUIZ_KV.put(entry.rateKey, String(entry.next), {
-        expirationTtl: entry.ttl
-      })
-    )
-  );
-  return null;
-}
-
 async function verifyTurnstileIfConfigured(request, env, token) {
   const secret = String(env?.TURNSTILE_SECRET_KEY || '').trim();
   if (!secret) return null;
@@ -108,22 +82,14 @@ export async function onRequestPost({ request, env }) {
       }, 500);
     }
 
-    const rawBody = await request.text();
-    if (!rawBody || rawBody.length > MAX_PUBLISH_BYTES) {
-      return jsonResponse({ error: 'Dữ liệu đề thi trống hoặc vượt quá giới hạn 512KB.' }, 413);
-    }
-
-    let data;
-    try {
-      data = JSON.parse(rawBody);
-    } catch {
-      return jsonResponse({ error: 'Dữ liệu gửi lên không đúng định dạng JSON.' }, 400);
-    }
+    const parsedBody = await parseJsonBodyWithLimit(request, MAX_PUBLISH_BYTES);
+    if (parsedBody.errorResponse) return parsedBody.errorResponse;
+    const data = parsedBody.data;
 
     const turnstileErr = await verifyTurnstileIfConfigured(request, env, data?.turnstileToken);
     if (turnstileErr) return turnstileErr;
 
-    const rateLimitErr = await checkPublishRateLimit(request, env);
+    const rateLimitErr = await checkIpRateLimit(request, env, 'publish', PUBLISH_RATE_RULES);
     if (rateLimitErr) return rateLimitErr;
 
     const { title, timeLimitMinutes = 0, questions } = data || {};
@@ -197,8 +163,8 @@ export async function onRequestPost({ request, env }) {
       deleteToken,
       ttlDays: Math.round(KV_TTL_SECONDS / 86400)
     });
-  } catch (err) {
-    return jsonResponse({ error: err.message || 'Lỗi lưu trữ bài thi.' }, 500);
+  } catch {
+    return jsonResponse({ error: 'Lỗi lưu trữ bài thi.' }, 500);
   }
 }
 
@@ -210,12 +176,9 @@ export async function onRequestDelete({ request, env }) {
       }, 500);
     }
 
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return jsonResponse({ error: 'Dữ liệu gửi lên không đúng định dạng JSON.' }, 400);
-    }
+    const parsedBody = await parseJsonBodyWithLimit(request, 4096);
+    if (parsedBody.errorResponse) return parsedBody.errorResponse;
+    const body = parsedBody.data;
 
     const cleanId = String(body?.id || '').trim();
     const cleanToken = String(body?.deleteToken || '').trim();
@@ -243,7 +206,7 @@ export async function onRequestDelete({ request, env }) {
 
     await env.QUIZ_KV.delete(cleanId);
     return jsonResponse({ success: true, id: cleanId });
-  } catch (err) {
-    return jsonResponse({ error: err.message || 'Lỗi khi thu hồi bài thi.' }, 500);
+  } catch {
+    return jsonResponse({ error: 'Lỗi khi thu hồi bài thi.' }, 500);
   }
 }

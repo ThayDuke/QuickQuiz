@@ -1,4 +1,6 @@
 const SHARD_COUNT = 4;
+const MODEL_NAME_RE = /^[a-z0-9._-]{3,64}$/i;
+const MAX_RELAY_BODY_CHARS = 16 * 1024 * 1024;
 
 export class GeminiUsRelay {
   constructor(state, env) {
@@ -10,7 +12,7 @@ export class GeminiUsRelay {
     const model = (request.headers.get('X-Gemini-Model') || '').trim();
     const apiKey = (request.headers.get('X-Gemini-Key') || '').trim();
 
-    if (request.method !== 'POST' || !model || !apiKey) {
+    if (request.method !== 'POST' || !MODEL_NAME_RE.test(model) || !apiKey) {
       return new Response(JSON.stringify({ error: 'Yêu cầu relay không hợp lệ.' }), {
         status: 400,
         headers: {
@@ -21,11 +23,24 @@ export class GeminiUsRelay {
     }
 
     const bodyText = await request.text();
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    if (!bodyText || bodyText.length > MAX_RELAY_BODY_CHARS) {
+      return new Response(JSON.stringify({ error: 'Dữ liệu relay vượt quá giới hạn cho phép.' }), {
+        status: 413,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Gemini-Relay': '1'
+        }
+      });
+    }
+
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
     const upstream = await fetch(geminiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
       body: bodyText
     });
 

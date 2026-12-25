@@ -107,8 +107,8 @@ export async function onRequestGet({ request, params, env }) {
           'Cache-Control': 'public, max-age=86400'
         }
       });
-    } catch (err) {
-      return new Response(`Lỗi dựng đề thi: ${err.message}`, {
+    } catch {
+      return new Response('Lỗi dựng đề thi. Vui lòng thử lại sau.', {
         status: 500,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
       });

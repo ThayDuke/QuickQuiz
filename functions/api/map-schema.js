@@ -1,10 +1,35 @@
-import { jsonResponse, resolveApiKey, callGeminiJson } from '../_shared/gemini.js';
+import {
+  jsonResponse,
+  resolveApiKey,
+  callGeminiJson,
+  parseJsonBodyWithLimit,
+  checkIpRateLimit
+} from '../_shared/gemini.js';
+
+const MAX_MAP_BODY_BYTES = 128 * 1024;
+const MAP_RATE_RULES_SERVER = [
+  { name: 'short', windowSec: 600, max: 20, message: 'Bạn đã gửi quá nhiều yêu cầu phân tích bảng. Vui lòng thử lại sau ít phút.' },
+  { name: 'day', windowSec: 86400, max: 80, message: 'Đã đạt giới hạn phân tích AI dùng chung mỗi ngày. Vui lòng nhập API Key cá nhân.' }
+];
+const MAP_RATE_RULES_CUSTOM = [
+  { name: 'short', windowSec: 600, max: 40, message: 'Tần suất gọi API quá nhanh. Vui lòng thử lại sau ít phút.' }
+];
 
 export async function onRequestPost({ request, env }) {
   try {
-    const data = await request.json();
+    const parsedBody = await parseJsonBodyWithLimit(request, MAX_MAP_BODY_BYTES);
+    if (parsedBody.errorResponse) return parsedBody.errorResponse;
+    const data = parsedBody.data;
     const { sampleRows, sheetName = '', customApiKey } = data || {};
     const { apiKey, isUsingCustomKey } = resolveApiKey(customApiKey, env);
+
+    const rateLimitErr = await checkIpRateLimit(
+      request,
+      env,
+      isUsingCustomKey ? 'ai-custom' : 'ai-server',
+      isUsingCustomKey ? MAP_RATE_RULES_CUSTOM : MAP_RATE_RULES_SERVER
+    );
+    if (rateLimitErr) return rateLimitErr;
 
     if (!Array.isArray(sampleRows) || sampleRows.length === 0) {
       return jsonResponse({ error: 'Thiếu dữ liệu mẫu để phân tích cấu trúc bảng.' }, 400);
@@ -52,7 +77,7 @@ ${JSON.stringify(compactRows)}`;
     if (result.errorResponse) return result.errorResponse;
 
     return jsonResponse({ schema: result.data });
-  } catch (err) {
-    return jsonResponse({ error: err.message || 'Lỗi phân tích schema Excel.' }, 500);
+  } catch {
+    return jsonResponse({ error: 'Lỗi phân tích schema Excel.' }, 500);
   }
 }

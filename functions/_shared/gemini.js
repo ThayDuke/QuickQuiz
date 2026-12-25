@@ -20,6 +20,71 @@ export function jsonResponse(payload, status = 200) {
   });
 }
 
+export async function parseJsonBodyWithLimit(request, maxBytes) {
+  const contentLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return {
+      errorResponse: jsonResponse({ error: 'Dữ liệu gửi lên vượt quá giới hạn cho phép.' }, 413)
+    };
+  }
+
+  let rawBody;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return {
+      errorResponse: jsonResponse({ error: 'Không thể đọc dữ liệu gửi lên.' }, 400)
+    };
+  }
+
+  if (!rawBody || !rawBody.trim()) {
+    return {
+      errorResponse: jsonResponse({ error: 'Dữ liệu gửi lên trống.' }, 400)
+    };
+  }
+
+  if (new TextEncoder().encode(rawBody).length > maxBytes) {
+    return {
+      errorResponse: jsonResponse({ error: 'Dữ liệu gửi lên vượt quá giới hạn cho phép.' }, 413)
+    };
+  }
+
+  try {
+    return { data: JSON.parse(rawBody) };
+  } catch {
+    return {
+      errorResponse: jsonResponse({ error: 'Dữ liệu gửi lên không đúng định dạng JSON.' }, 400)
+    };
+  }
+}
+
+export async function checkIpRateLimit(request, env, scope, rules) {
+  // # wsr-debt: KV rate-limit is eventually consistent under concurrent bursts; ceiling=100 req/min/IP, upgrade=Cloudflare WAF Rate Limiting or Durable Object counter.
+  const ip = (request.headers.get('CF-Connecting-IP') || '').trim();
+  if (!ip || !env?.QUIZ_KV || !Array.isArray(rules) || rules.length === 0) return null;
+
+  const nowMs = Date.now();
+  const entries = [];
+  for (const rule of rules) {
+    const bucket = Math.floor(nowMs / (rule.windowSec * 1000));
+    const rateKey = `ratelimit:${scope}:${rule.name}:${ip}:${bucket}`;
+    const current = Number(await env.QUIZ_KV.get(rateKey)) || 0;
+    if (current >= rule.max) {
+      return jsonResponse({ error: rule.message }, 429);
+    }
+    entries.push({ rateKey, next: current + 1, ttl: rule.windowSec + 60 });
+  }
+
+  await Promise.all(
+    entries.map((entry) =>
+      env.QUIZ_KV.put(entry.rateKey, String(entry.next), {
+        expirationTtl: entry.ttl
+      })
+    )
+  );
+  return null;
+}
+
 export function resolveApiKey(customApiKey, env) {
   const cleanCustom = typeof customApiKey === 'string' ? customApiKey.trim() : '';
   if (cleanCustom.length > 0) {
@@ -62,10 +127,13 @@ async function requestGeminiModel(model, apiKey, parts, temperature, env, { maxO
     }
   }
 
-  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   return fetch(geminiUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
     body: payload
   });
 }
@@ -293,10 +361,11 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
         }, 401)
       };
     }
+    const safeStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 502;
     return {
       errorResponse: jsonResponse({
-        error: `Lỗi Gemini API (${statusCode}): ${errText.slice(0, 360)}`
-      }, statusCode)
+        error: `Lỗi kết nối máy chủ AI (mã lỗi ${safeStatus}). Vui lòng thử lại sau.`
+      }, safeStatus)
     };
   }
 

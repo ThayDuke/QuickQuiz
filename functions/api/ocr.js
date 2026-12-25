@@ -1,12 +1,37 @@
-import { jsonResponse, resolveApiKey, callGeminiJson, sanitizeQuestionList } from '../_shared/gemini.js';
+import {
+  jsonResponse,
+  resolveApiKey,
+  callGeminiJson,
+  sanitizeQuestionList,
+  parseJsonBodyWithLimit,
+  checkIpRateLimit
+} from '../_shared/gemini.js';
 
 const MAX_OCR_BASE64_LENGTH = 14 * 1024 * 1024; // ~10MB binary (ảnh nén hoặc PDF)
+const MAX_OCR_BODY_BYTES = 15 * 1024 * 1024;
+const OCR_RATE_RULES_SERVER = [
+  { name: 'short', windowSec: 600, max: 15, message: 'Bạn đã gửi quá nhiều yêu cầu OCR trong 10 phút qua. Vui lòng thử lại sau ít phút hoặc dùng API Key cá nhân.' },
+  { name: 'day', windowSec: 86400, max: 60, message: 'Đã đạt giới hạn 60 lượt AI/OCR dùng chung mỗi ngày. Vui lòng nhập Gemini API Key cá nhân trong mục Cài đặt.' }
+];
+const OCR_RATE_RULES_CUSTOM = [
+  { name: 'short', windowSec: 600, max: 40, message: 'Tần suất gọi OCR quá nhanh. Vui lòng thử lại sau ít phút.' }
+];
 
 export async function onRequestPost({ request, env }) {
   try {
-    const data = await request.json();
+    const parsedBody = await parseJsonBodyWithLimit(request, MAX_OCR_BODY_BYTES);
+    if (parsedBody.errorResponse) return parsedBody.errorResponse;
+    const data = parsedBody.data;
     const { imageBase64, mimeType = 'image/jpeg', customApiKey } = data || {};
     const { apiKey, isUsingCustomKey } = resolveApiKey(customApiKey, env);
+
+    const rateLimitErr = await checkIpRateLimit(
+      request,
+      env,
+      isUsingCustomKey ? 'ai-custom' : 'ai-server',
+      isUsingCustomKey ? OCR_RATE_RULES_CUSTOM : OCR_RATE_RULES_SERVER
+    );
+    if (rateLimitErr) return rateLimitErr;
 
     if (!imageBase64 || typeof imageBase64 !== 'string') {
       return jsonResponse({ error: 'Không nhận được dữ liệu tệp để bóc tách.' }, 400);
@@ -64,7 +89,7 @@ CẤU TRÚC JSON:
 
     const questions = sanitizeQuestionList(result.data);
     return jsonResponse({ success: true, questions });
-  } catch (err) {
-    return jsonResponse({ error: err.message || 'Lỗi server OCR.' }, 500);
+  } catch {
+    return jsonResponse({ error: 'Lỗi server OCR.' }, 500);
   }
 }

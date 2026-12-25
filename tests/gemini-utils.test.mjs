@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGeminiJson, sanitizeQuestionList, verifyGeminiApiKey } from '../functions/_shared/gemini.js';
+import {
+  parseGeminiJson,
+  sanitizeQuestionList,
+  verifyGeminiApiKey,
+  parseJsonBodyWithLimit,
+  checkIpRateLimit,
+  callGeminiJson
+} from '../functions/_shared/gemini.js';
 
 test('parseGeminiJson strips markdown fences and trailing commas', () => {
   const raw = '```json\n[\n  {"q": "Test?", "a": [{"text": "A", "correct": true,}, {"text": "B"}]},\n]\n```';
@@ -124,4 +131,65 @@ test('verifyGeminiApiKey allows 429 rate-limited real key with a warning', async
   assert.equal(res.valid, true);
   assert.equal(res.status, 429);
   assert.ok(res.warning);
+});
+
+test('parseJsonBodyWithLimit enforces size limit and valid JSON', async () => {
+  const bigReq = new Request('https://example.com/api/generate', {
+    method: 'POST',
+    body: JSON.stringify({ text: 'a'.repeat(500) })
+  });
+  const over = await parseJsonBodyWithLimit(bigReq, 100);
+  assert.ok(over.errorResponse);
+  assert.equal(over.errorResponse.status, 413);
+
+  const badJsonReq = new Request('https://example.com/api/generate', {
+    method: 'POST',
+    body: '{bad json'
+  });
+  const bad = await parseJsonBodyWithLimit(badJsonReq, 1024);
+  assert.ok(bad.errorResponse);
+  assert.equal(bad.errorResponse.status, 400);
+
+  const okReq = new Request('https://example.com/api/generate', {
+    method: 'POST',
+    body: JSON.stringify({ text: 'hello' })
+  });
+  const ok = await parseJsonBodyWithLimit(okReq, 1024);
+  assert.equal(ok.errorResponse, undefined);
+  assert.equal(ok.data.text, 'hello');
+});
+
+test('checkIpRateLimit blocks requests exceeding window max', async () => {
+  const kvStore = new Map();
+  const env = {
+    QUIZ_KV: {
+      get: async (k) => kvStore.get(k) ?? null,
+      put: async (k, v) => { kvStore.set(k, v); }
+    }
+  };
+  const rules = [{ name: 'short', windowSec: 600, max: 2, message: 'Too many requests' }];
+  const makeReq = () => new Request('https://example.com/api/generate', {
+    method: 'POST',
+    headers: { 'CF-Connecting-IP': '203.0.113.10' }
+  });
+
+  assert.equal(await checkIpRateLimit(makeReq(), env, 'test-scope', rules), null);
+  assert.equal(await checkIpRateLimit(makeReq(), env, 'test-scope', rules), null);
+  const blocked = await checkIpRateLimit(makeReq(), env, 'test-scope', rules);
+  assert.ok(blocked);
+  assert.equal(blocked.status, 429);
+});
+
+test('callGeminiJson does not leak upstream error body to client', async () => {
+  const env = mockRelayEnv(500, { error: { message: 'INTERNAL_SECRET_TRACE_XYZ' } });
+  const res = await callGeminiJson({
+    apiKey: 'AQ.Ab8R_sample_key_123456789012345',
+    isUsingCustomKey: true,
+    env,
+    parts: [{ text: 'hi' }]
+  });
+  assert.ok(res.errorResponse);
+  assert.equal(res.errorResponse.status, 500);
+  const payload = await res.errorResponse.json();
+  assert.equal(payload.error.includes('INTERNAL_SECRET_TRACE_XYZ'), false);
 });

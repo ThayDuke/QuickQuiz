@@ -1,12 +1,37 @@
-import { jsonResponse, resolveApiKey, callGeminiJson, sanitizeQuestionList } from '../_shared/gemini.js';
+import {
+  jsonResponse,
+  resolveApiKey,
+  callGeminiJson,
+  sanitizeQuestionList,
+  parseJsonBodyWithLimit,
+  checkIpRateLimit
+} from '../_shared/gemini.js';
 
 const MAX_GENERATE_INPUT_CHARS = 15000;
+const MAX_GENERATE_BODY_BYTES = 128 * 1024;
+const AI_RATE_RULES_SERVER = [
+  { name: 'short', windowSec: 600, max: 15, message: 'Bạn đã gửi quá nhiều yêu cầu AI trong 10 phút qua. Vui lòng thử lại sau ít phút hoặc dùng API Key cá nhân.' },
+  { name: 'day', windowSec: 86400, max: 60, message: 'Đã đạt giới hạn 60 lượt AI dùng chung mỗi ngày. Vui lòng nhập Gemini API Key cá nhân trong mục Cài đặt.' }
+];
+const AI_RATE_RULES_CUSTOM = [
+  { name: 'short', windowSec: 600, max: 40, message: 'Tần suất gọi AI quá nhanh. Vui lòng thử lại sau ít phút.' }
+];
 
 export async function onRequestPost({ request, env }) {
   try {
-    const data = await request.json();
+    const parsedBody = await parseJsonBodyWithLimit(request, MAX_GENERATE_BODY_BYTES);
+    if (parsedBody.errorResponse) return parsedBody.errorResponse;
+    const data = parsedBody.data;
     const { text, questionCount = 10, customApiKey, topic, existingQuestions, mode = 'generate' } = data || {};
     const { apiKey, isUsingCustomKey } = resolveApiKey(customApiKey, env);
+
+    const rateLimitErr = await checkIpRateLimit(
+      request,
+      env,
+      isUsingCustomKey ? 'ai-custom' : 'ai-server',
+      isUsingCustomKey ? AI_RATE_RULES_CUSTOM : AI_RATE_RULES_SERVER
+    );
+    if (rateLimitErr) return rateLimitErr;
     const safeCount = Math.min(Math.max(1, Number(questionCount) || 10), 25);
 
     if (!text || typeof text !== 'string' || !text.trim()) {
@@ -84,7 +109,7 @@ ${text.slice(0, MAX_GENERATE_INPUT_CHARS)}`;
       truncatedInput: text.length > MAX_GENERATE_INPUT_CHARS,
       sourceCharsUsed: Math.min(text.length, MAX_GENERATE_INPUT_CHARS)
     });
-  } catch (err) {
-    return jsonResponse({ error: err.message || 'Lỗi server sinh câu hỏi AI.' }, 500);
+  } catch {
+    return jsonResponse({ error: 'Lỗi server sinh câu hỏi AI.' }, 500);
   }
 }

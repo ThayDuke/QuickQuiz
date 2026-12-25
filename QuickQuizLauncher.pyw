@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import ctypes
+import shutil
 import socket
 import subprocess
 import sys
@@ -32,13 +33,19 @@ def is_port_open(host: str, port: int) -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
+def find_npx() -> str | None:
+    return shutil.which("npx")
+
+
 def check_wrangler() -> bool:
+    npx_path = find_npx()
+    if not npx_path:
+        return False
     try:
         res = subprocess.run(
-            ["npx", "--version"],
+            [npx_path, "--version"],
             capture_output=True,
             text=True,
-            shell=True,
             creationflags=CREATE_NO_WINDOW,
             timeout=5,
         )
@@ -48,12 +55,11 @@ def check_wrangler() -> bool:
 
 
 def start_server_process():
-    if check_wrangler():
-        cmd = f'npx wrangler pages dev public --port {PORT}'
+    npx_path = find_npx()
+    if npx_path and check_wrangler():
         return subprocess.Popen(
-            cmd,
+            [npx_path, "wrangler", "pages", "dev", "public", "--port", str(PORT)],
             cwd=str(ROOT_DIR),
-            shell=True,
             creationflags=CREATE_NO_WINDOW,
         )
     return subprocess.Popen(
