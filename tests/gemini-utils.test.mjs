@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseGeminiJson, sanitizeQuestionList } from '../functions/_shared/gemini.js';
+import { parseGeminiJson, sanitizeQuestionList, verifyGeminiApiKey } from '../functions/_shared/gemini.js';
 
 test('parseGeminiJson strips markdown fences and trailing commas', () => {
   const raw = '```json\n[\n  {"q": "Test?", "a": [{"text": "A", "correct": true,}, {"text": "B"}]},\n]\n```';
@@ -68,4 +68,60 @@ test('sanitizeQuestionList rejects duplicate options and under-4 options when re
 
   const defaultValid = sanitizeQuestionList(input);
   assert.equal(defaultValid.length, 2);
+});
+
+function mockRelayEnv(status, body = {}) {
+  return {
+    GEMINI_RELAY: {
+      fetch: async () => new Response(JSON.stringify(body), {
+        status,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Gemini-Relay': '1'
+        }
+      })
+    }
+  };
+}
+
+test('verifyGeminiApiKey accepts non-AIza key formats such as AQ.Ab8 when upstream returns 200', async () => {
+  const res = await verifyGeminiApiKey('AQ.Ab8R_valid_sample_key_1234567890', mockRelayEnv(200, { candidates: [] }));
+  assert.equal(res.valid, true);
+  assert.equal(res.status, 200);
+});
+
+test('verifyGeminiApiKey rejects malformed keys locally without calling upstream', async () => {
+  let called = false;
+  const env = {
+    GEMINI_RELAY: {
+      fetch: async () => {
+        called = true;
+        return new Response('{}', { status: 200, headers: { 'X-Gemini-Relay': '1' } });
+      }
+    }
+  };
+  const shortRes = await verifyGeminiApiKey('short', env);
+  const spaceRes = await verifyGeminiApiKey('AQ.Ab8 invalid space key 123456', env);
+  assert.equal(shortRes.valid, false);
+  assert.equal(spaceRes.valid, false);
+  assert.equal(called, false);
+});
+
+test('verifyGeminiApiKey rejects invalid key reported by Google (400 API_KEY_INVALID)', async () => {
+  const res = await verifyGeminiApiKey(
+    '32qr4efgdsyertsdgfersdfgsdfgdasfgsdfg',
+    mockRelayEnv(400, { error: { status: 'INVALID_ARGUMENT', message: 'API key not valid.' } })
+  );
+  assert.equal(res.valid, false);
+  assert.equal(res.status, 400);
+});
+
+test('verifyGeminiApiKey allows 429 rate-limited real key with a warning', async () => {
+  const res = await verifyGeminiApiKey(
+    'AQ.Ab8R_rate_limited_key_1234567890',
+    mockRelayEnv(429, { error: { status: 'RESOURCE_EXHAUSTED' } })
+  );
+  assert.equal(res.valid, true);
+  assert.equal(res.status, 429);
+  assert.ok(res.warning);
 });

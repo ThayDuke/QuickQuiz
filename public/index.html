@@ -204,18 +204,31 @@
 
   <!-- DMU Alert Popup: Hết Quota Server (429 / SERVER_QUOTA_EXCEEDED) -->
   <div id="quotaAlertModal" class="dmu-alert-overlay" hidden>
-    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="quotaAlertTitle" aria-describedby="quotaAlertMessage" tabindex="-1">
-      <div class="dmu-alert-icon qq-alert-icon-danger" aria-hidden="true"><i class="fa-solid fa-key"></i></div>
-      <div class="dmu-alert-copy">
-        <h2 id="quotaAlertTitle">Hạn mức máy chủ đã hết</h2>
-        <p id="quotaAlertMessage">Hạn mức của máy chủ đã hết, bạn có thể tự nhập API key theo hướng dẫn:</p>
-        <ol class="qq-quota-steps">
-          <li>Truy cập <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio (aistudio.google.com/apikey)</a> và đăng nhập Google.</li>
-          <li>Bấm <b>Create API key</b> để tạo khóa miễn phí và sao chép chuỗi khóa.</li>
-          <li>Dán khóa vào ô bên dưới rồi bấm <b>Lưu &amp; Tiếp tục</b>.</li>
-        </ol>
-        <input type="password" id="quotaApiKeyInput" class="qq-modal-input" placeholder="Dán Gemini API Key (AIza...) vào đây..." autocomplete="off" />
-        <p class="qq-privacy-pledge">Ứng dụng sẽ KHÔNG thu thập API của bạn, hãy yên tâm khi sử dụng dịch vụ.</p>
+    <section class="dmu-alert qq-key-modal" role="dialog" aria-modal="true" aria-labelledby="quotaAlertTitle" aria-describedby="quotaAlertMessage" tabindex="-1">
+      <div class="qq-key-modal-header">
+        <div class="dmu-alert-icon qq-alert-icon-danger" aria-hidden="true"><i class="fa-solid fa-key"></i></div>
+        <div class="dmu-alert-copy">
+          <h2 id="quotaAlertTitle">Hạn mức máy chủ đã hết</h2>
+          <p id="quotaAlertMessage" class="dmu-alert-note">Hạn mức của máy chủ đã hết, bạn có thể tự nhập API key cá nhân để tiếp tục ngay.</p>
+        </div>
+      </div>
+      <div class="qq-key-modal-body">
+        <div class="qq-guide-card">
+          <div class="qq-guide-card-title">Cách lấy khóa miễn phí (khoảng 2 phút)</div>
+          <ol class="qq-quota-steps">
+            <li>Truy cập <a class="qq-guide-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a> và đăng nhập tài khoản Google.</li>
+            <li>Bấm <b>Create API key</b> để tạo khóa miễn phí và sao chép chuỗi khóa.</li>
+            <li>Dán khóa vào ô bên dưới rồi bấm <b>Lưu &amp; Tiếp tục</b>.</li>
+          </ol>
+        </div>
+        <div class="qq-input-wrap">
+          <input type="password" id="quotaApiKeyInput" class="qq-modal-input" placeholder="Dán Gemini API Key của bạn vào đây..." autocomplete="off" />
+          <button type="button" class="qq-toggle-key-btn" data-toggle-password="quotaApiKeyInput" aria-label="Hiện hoặc ẩn API Key" title="Hiện / Ẩn API Key">
+            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+          </button>
+        </div>
+        <p id="quotaKeyError" class="qq-key-error" hidden></p>
+        <p class="qq-privacy-pledge"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Ứng dụng không thu thập API key — khóa chỉ lưu cục bộ trên trình duyệt.</p>
       </div>
       <div class="dmu-alert-actions">
         <button id="btnQuotaCancel" type="button" class="btn ghost">Đóng</button>
@@ -226,13 +239,31 @@
 
   <!-- DMU Alert Popup: Cài đặt API Key -->
   <div id="settingsModal" class="dmu-alert-overlay" hidden>
-    <section class="dmu-alert" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" tabindex="-1">
-      <div class="dmu-alert-icon" aria-hidden="true"><i class="fa-solid fa-gear"></i></div>
-      <div class="dmu-alert-copy">
-        <h2 id="settingsTitle">Cài đặt Gemini API Key</h2>
-        <p class="dmu-alert-note">Nếu để trống, hệ thống dùng khóa mặc định của máy chủ. Khóa cá nhân chỉ lưu trong trình duyệt của bạn.</p>
-        <input type="password" id="customApiKeyInput" class="qq-modal-input" placeholder="Dán Gemini API Key của bạn vào đây..." autocomplete="off" />
-        <p class="qq-privacy-pledge">Ứng dụng sẽ KHÔNG thu thập API của bạn, hãy yên tâm khi sử dụng dịch vụ.</p>
+    <section class="dmu-alert qq-key-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" tabindex="-1">
+      <div class="qq-key-modal-header">
+        <div class="dmu-alert-icon" aria-hidden="true"><i class="fa-solid fa-gear"></i></div>
+        <div class="dmu-alert-copy">
+          <h2 id="settingsTitle">Cài đặt Gemini API Key</h2>
+          <p class="dmu-alert-note">Nếu để trống, hệ thống dùng khóa mặc định của máy chủ. Khóa cá nhân chỉ lưu trong trình duyệt của bạn.</p>
+        </div>
+      </div>
+      <div class="qq-key-modal-body">
+        <div class="qq-guide-card">
+          <div class="qq-guide-card-title">Cách lấy khóa miễn phí (khoảng 2 phút)</div>
+          <ol class="qq-quota-steps">
+            <li>Truy cập <a class="qq-guide-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a> và đăng nhập tài khoản Google.</li>
+            <li>Bấm <b>Create API key</b> để tạo khóa miễn phí và sao chép chuỗi khóa.</li>
+            <li>Dán khóa vào ô bên dưới rồi bấm <b>Lưu cài đặt</b>.</li>
+          </ol>
+        </div>
+        <div class="qq-input-wrap">
+          <input type="password" id="customApiKeyInput" class="qq-modal-input" placeholder="Dán Gemini API Key của bạn vào đây..." autocomplete="off" />
+          <button type="button" class="qq-toggle-key-btn" data-toggle-password="customApiKeyInput" aria-label="Hiện hoặc ẩn API Key" title="Hiện / Ẩn API Key">
+            <i class="fa-regular fa-eye" aria-hidden="true"></i>
+          </button>
+        </div>
+        <p id="settingsKeyError" class="qq-key-error" hidden></p>
+        <p class="qq-privacy-pledge"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Ứng dụng không thu thập API key — khóa chỉ lưu cục bộ trên trình duyệt.</p>
       </div>
       <div class="dmu-alert-actions">
         <button id="btnCloseSettings" type="button" class="btn ghost">Đóng</button>

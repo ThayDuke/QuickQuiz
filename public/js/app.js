@@ -376,35 +376,130 @@ function initEventListeners() {
     hasCustomQuizTitle = Boolean(val && val !== 'Bài trắc nghiệm - DEC');
   });
 
+  // Toggle password visibility for API key inputs
+  document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-toggle-password');
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      const icon = btn.querySelector('i');
+      if (icon) {
+        icon.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+      }
+    });
+  });
+
+  const settingsKeyError = document.getElementById('settingsKeyError');
+  const quotaKeyError = document.getElementById('quotaKeyError');
+
+  function setModalKeyError(errorEl, message) {
+    if (!errorEl) return;
+    if (!message) {
+      errorEl.textContent = '';
+      errorEl.hidden = true;
+      return;
+    }
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  }
+
+  async function validateAndSaveApiKey({ inputEl, errorEl, saveBtn, allowEmpty }) {
+    const clean = (inputEl?.value || '').trim();
+    setModalKeyError(errorEl, '');
+
+    if (!clean) {
+      if (allowEmpty) {
+        saveCustomApiKey('');
+        return { ok: true, cleared: true };
+      }
+      setModalKeyError(errorEl, 'Vui lòng nhập Gemini API Key trước khi tiếp tục.');
+      inputEl?.focus();
+      return { ok: false };
+    }
+
+    if (clean.length < 20 || /\s/.test(clean) || !/^[\x21-\x7E]+$/.test(clean)) {
+      setModalKeyError(errorEl, 'Định dạng API Key không hợp lệ (không chứa khoảng trắng, dấu tiếng Việt và tối thiểu 20 ký tự).');
+      inputEl?.focus();
+      return { ok: false };
+    }
+
+    const originalLabel = saveBtn ? saveBtn.textContent : '';
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Đang kiểm tra...';
+    }
+
+    try {
+      const res = await fetch('/api/verify-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: clean })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.valid) {
+        setModalKeyError(errorEl, data?.error || 'API Key không hợp lệ hoặc không thể xác thực.');
+        inputEl?.focus();
+        return { ok: false };
+      }
+      saveCustomApiKey(clean);
+      return { ok: true, warning: data?.warning || '' };
+    } catch {
+      setModalKeyError(errorEl, 'Không thể kết nối máy chủ để kiểm tra API Key. Vui lòng thử lại.');
+      return { ok: false };
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = originalLabel;
+      }
+    }
+  }
+
   // Settings modal
   btnSettings?.addEventListener('click', () => {
     customApiKeyInput.value = getCustomApiKey();
+    setModalKeyError(settingsKeyError, '');
     settingsModal.hidden = false;
   });
   btnCloseSettings?.addEventListener('click', () => {
+    setModalKeyError(settingsKeyError, '');
     settingsModal.hidden = true;
   });
-  btnSaveSettings?.addEventListener('click', () => {
-    saveCustomApiKey(customApiKeyInput.value);
+  btnSaveSettings?.addEventListener('click', async () => {
+    const result = await validateAndSaveApiKey({
+      inputEl: customApiKeyInput,
+      errorEl: settingsKeyError,
+      saveBtn: btnSaveSettings,
+      allowEmpty: true
+    });
+    if (!result.ok) return;
     settingsModal.hidden = true;
-    setStatus('Đã lưu Gemini API Key vào trình duyệt.', 'success');
+    if (result.cleared) {
+      setStatus('Đã xóa khóa cá nhân. Hệ thống sẽ dùng khóa mặc định của máy chủ.', 'info');
+    } else if (result.warning) {
+      setStatus(result.warning, 'warning');
+    } else {
+      setStatus('Đã xác thực và lưu Gemini API Key vào trình duyệt.', 'success');
+    }
   });
 
   // Quota Alert modal
   btnQuotaCancel?.addEventListener('click', () => {
+    setModalKeyError(quotaKeyError, '');
     quotaAlertModal.hidden = true;
     pendingQuotaRetry = null;
   });
   btnQuotaSave?.addEventListener('click', async () => {
-    const newKey = (quotaApiKeyInput.value || '').trim();
-    if (!newKey) {
-      setStatus('Vui lòng nhập Gemini API Key trước khi tiếp tục.', 'error');
-      quotaApiKeyInput.focus();
-      return;
-    }
-    saveCustomApiKey(newKey);
+    const result = await validateAndSaveApiKey({
+      inputEl: quotaApiKeyInput,
+      errorEl: quotaKeyError,
+      saveBtn: btnQuotaSave,
+      allowEmpty: false
+    });
+    if (!result.ok) return;
     quotaAlertModal.hidden = true;
-    setStatus('Đã lưu API Key cá nhân. Đang tiếp tục tác vụ...', 'info');
+    setStatus('Đã xác thực API Key cá nhân. Đang tiếp tục tác vụ...', 'info');
     if (typeof pendingQuotaRetry === 'function') {
       const retryFn = pendingQuotaRetry;
       pendingQuotaRetry = null;

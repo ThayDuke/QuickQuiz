@@ -30,14 +30,17 @@ export function resolveApiKey(customApiKey, env) {
   return { apiKey: envKey, isUsingCustomKey: false };
 }
 
-async function requestGeminiModel(model, apiKey, parts, temperature, env) {
+async function requestGeminiModel(model, apiKey, parts, temperature, env, { maxOutputTokens = 8192, responseMimeType = 'application/json' } = {}) {
+  const generationConfig = {
+    temperature,
+    maxOutputTokens
+  };
+  if (responseMimeType) {
+    generationConfig.responseMimeType = responseMimeType;
+  }
   const payload = JSON.stringify({
     contents: [{ parts }],
-    generationConfig: {
-      temperature,
-      maxOutputTokens: 8192,
-      responseMimeType: 'application/json'
-    }
+    generationConfig
   });
 
   if (env?.GEMINI_RELAY && typeof env.GEMINI_RELAY.fetch === 'function') {
@@ -147,6 +150,76 @@ export function parseGeminiJson(rawText) {
   return rescueTruncatedJsonArray(noTrailingComma);
 }
 
+function isInvalidApiKeyError(statusCode, errText = '') {
+  if (statusCode === 401 || statusCode === 403) return true;
+  if (statusCode === 400 && /API_KEY_INVALID|API key not valid|invalid api key/i.test(errText)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Kiểm tra nhanh tính hợp lệ của Gemini API Key bằng một request tối thiểu qua relay/direct.
+ * Không ràng buộc tiền tố (hỗ trợ cả AIza..., AQ.Ab8... và các định dạng mới của Google).
+ */
+export async function verifyGeminiApiKey(rawApiKey, env) {
+  const cleanKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+  if (!cleanKey || cleanKey.length < 20 || /\s/.test(cleanKey) || !/^[\x21-\x7E]+$/.test(cleanKey)) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'Định dạng API Key không hợp lệ (không chứa khoảng trắng, dấu tiếng Việt và tối thiểu 20 ký tự).'
+    };
+  }
+
+  const primaryModel = String(env?.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const models = buildModelChain(primaryModel);
+  let lastRes = null;
+
+  for (const model of models) {
+    lastRes = await requestGeminiModel(
+      model,
+      cleanKey,
+      [{ text: 'Reply OK' }],
+      0,
+      env,
+      { maxOutputTokens: 8, responseMimeType: null }
+    );
+    if (lastRes.ok) {
+      return { valid: true, status: 200 };
+    }
+    if (lastRes.status === 404) {
+      continue;
+    }
+    break;
+  }
+
+  const statusCode = lastRes?.status || 503;
+  const errText = lastRes ? await lastRes.text() : '';
+
+  if (statusCode === 429 || statusCode === 503) {
+    return {
+      valid: true,
+      status: statusCode,
+      warning: 'API Key hợp lệ nhưng hiện đang chạm hạn mức tạm thời hoặc máy chủ Google đang bận.'
+    };
+  }
+
+  if (isInvalidApiKeyError(statusCode, errText)) {
+    return {
+      valid: false,
+      status: 400,
+      error: 'API Key không hợp lệ hoặc chưa được cấp quyền sử dụng Gemini API.'
+    };
+  }
+
+  return {
+    valid: false,
+    status: statusCode,
+    error: `Không thể xác thực API Key (mã lỗi ${statusCode}). Vui lòng kiểm tra lại.`
+  };
+}
+
 export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, temperature = 0.2 }) {
   if (!apiKey) {
     return {
@@ -209,6 +282,15 @@ export async function callGeminiJson({ apiKey, isUsingCustomKey, env, parts, tem
         errorResponse: jsonResponse({
           error: 'Máy chủ AI (Gemini) hiện đang quá tải tạm thời. Vui lòng thử lại sau ít phút.'
         }, 503)
+      };
+    }
+    if (isInvalidApiKeyError(statusCode, errText)) {
+      return {
+        errorResponse: jsonResponse({
+          error: isUsingCustomKey
+            ? 'API Key cá nhân không hợp lệ hoặc đã bị thu hồi. Vui lòng kiểm tra lại hoặc xóa key trong mục Cài đặt.'
+            : 'API Key của máy chủ không hợp lệ hoặc chưa được cấp quyền.'
+        }, 401)
       };
     }
     return {
